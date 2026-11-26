@@ -1,0 +1,6 @@
+import { Schema, model } from 'mongoose';
+
+export type SaleStatus = 'pending_billing' | 'billed' | 'cancelled';
+export interface SaleDocument { ownerId: string; quoteId: string; quoteNumber: number; customerId: string; customerName: string; items: unknown[]; totalCents: number; approvedAt: Date; billedAt?: Date; paymentTerms?: string; paymentMethod?: string; downPaymentCents?: number; balanceDueCents?: number; dueDate?: Date; transactionIds?: string[]; status: SaleStatus; }
+const saleSchema = new Schema<SaleDocument>({ ownerId: { type: String, required: true, index: true }, quoteId: { type: String, required: true, unique: true }, quoteNumber: { type: Number, required: true }, customerId: { type: String, required: true }, customerName: { type: String, required: true }, items: { type: [Schema.Types.Mixed], required: true }, totalCents: { type: Number, required: true }, approvedAt: { type: Date, default: Date.now }, billedAt: Date, paymentTerms: String, paymentMethod: String, downPaymentCents: { type: Number, default: 0 }, balanceDueCents: { type: Number, default: 0 }, dueDate: Date, transactionIds: { type: [String], default: [] }, status: { type: String, enum: ['pending_billing', 'billed', 'cancelled'], default: 'pending_billing' } }, { timestamps: true });
+export const Sale = model<SaleDocument>('Sale', saleSchema);
