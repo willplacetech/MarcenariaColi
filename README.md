@@ -12,6 +12,12 @@ MVP em React + TypeScript + Vite, com API Express + TypeScript e MongoDB/Mongoos
 
 A chave de IA nunca deve ser colocada no frontend; a integração de boletos será feita exclusivamente no backend em etapa posterior.
 
+## Deploy no Render
+
+Crie os serviços pelo Blueprint deste repositório (`render.yaml`). No serviço da API, configure `MONGODB_URI` como variável secreta no painel do Render usando a URI do MongoDB Atlas; `MONGODB_DB` já é definido pelo Blueprint como `MarcenariaColi`. Não coloque credenciais no YAML ou no repositório. A API falha ao iniciar em produção se `MONGODB_URI` estiver ausente.
+
+No serviço web, configure `VITE_API_URL` com a URL pública da API seguida de `/api` (por exemplo, `https://coli-marcenaria-api.onrender.com/api`).
+
 ## Etapas
 
 1. Estrutura, identidade visual, autenticação, navegação e dashboard.
