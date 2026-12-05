@@ -18,6 +18,8 @@ Crie os serviços pelo Blueprint deste repositório (`render.yaml`). No serviço
 
 No serviço web, configure `VITE_API_URL` com a URL pública da API seguida de `/api` (por exemplo, `https://coli-marcenaria-api.onrender.com/api`).
 
+Os comandos de build usam `npm install --include=dev` porque compilação TypeScript e tipos de desenvolvimento são necessários mesmo com `NODE_ENV=production`.
+
 ## Etapas
 
 1. Estrutura, identidade visual, autenticação, navegação e dashboard.
