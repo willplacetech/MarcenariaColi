@@ -11,6 +11,7 @@ import { CompanySettings } from './models/CompanySettings.js';
 import { Quote, type QuoteDocument } from './models/Quote.js';
 import { Appointment } from './models/Appointment.js';
 import { parseAppointmentInput, parseDateRange } from './appointments/validation.js';
+import { buildForecastSeries, type ForecastAggregateRow } from './dashboard/forecast.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
@@ -25,7 +26,69 @@ function decryptSecret(value?: string) { if (!value) return ''; try { const [iv,
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'marcenaria-api' }));
 app.post('/api/auth/register', async (req, res) => { try { const { name, email, password } = req.body as Record<string, string>; if (!name || !email || !password || password.length < 6) return res.status(400).json({ message: 'Nome, e-mail e senha de 6 caracteres são obrigatórios.' }); const normalized = email.toLowerCase().trim(); if (await User.exists({ email: normalized })) return res.status(409).json({ message: 'Este e-mail já está cadastrado.' }); const user = await User.create({ name: name.trim(), email: normalized, passwordHash: await bcrypt.hash(password, 12), role: 'admin' }); return res.status(201).json({ token: jwt.sign({ userId: user.id }, secret, { expiresIn: '7d' }) }); } catch (error) { console.error(error); return res.status(500).json({ message: 'Não foi possível criar o acesso.' }); } });
 app.post('/api/auth/login', async (req, res) => { try { const { email, password } = req.body as Record<string, string>; const user = await User.findOne({ email: email?.toLowerCase().trim() }); if (!user || !(await bcrypt.compare(password ?? '', user.passwordHash))) return res.status(401).json({ message: 'E-mail ou senha inválidos.' }); return res.json({ token: jwt.sign({ userId: user.id }, secret, { expiresIn: '7d' }) }); } catch (error) { console.error(error); return res.status(500).json({ message: 'Não foi possível entrar.' }); } });
-app.get('/api/dashboard/summary', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; const now = new Date(); const defaultFrom = new Date(now.getFullYear(), now.getMonth(), 1); const defaultTo = new Date(now.getFullYear(), now.getMonth() + 1, 1); const fromInput = String(req.query.from ?? ''); const toInput = String(req.query.to ?? ''); const parsedFrom = fromInput ? new Date(`${fromInput}T00:00:00`) : defaultFrom; const parsedTo = toInput ? new Date(`${toInput}T23:59:59.999`) : new Date(defaultTo.getTime() - 1); const from = Number.isNaN(parsedFrom.getTime()) ? defaultFrom : parsedFrom; const to = Number.isNaN(parsedTo.getTime()) ? new Date(defaultTo.getTime() - 1) : parsedTo; const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()); const next30Days = new Date(startOfToday); next30Days.setDate(next30Days.getDate() + 29); next30Days.setHours(23, 59, 59, 999); const [pendingQuotesCount, pendingTotals, billedTotals, transactionTotals, next30DayTotals] = await Promise.all([Quote.countDocuments({ ownerId, status: 'pending', issueDate: { $gte: from, $lte: to } }), Quote.aggregate([{ $match: { ownerId, status: 'pending', issueDate: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$finalCents' } } }]), Sale.aggregate([{ $match: { ownerId, status: 'billed', billedAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$totalCents' } } }]), Transaction.aggregate([{ $match: { ownerId, status: 'open', dueDate: { $gte: from, $lte: to } } }, { $group: { _id: '$type', total: { $sum: '$amountCents' } } }]), Transaction.aggregate([{ $match: { ownerId, status: 'open', dueDate: { $gte: startOfToday, $lte: next30Days } } }, { $group: { _id: '$type', total: { $sum: '$amountCents' } } }])]); return res.json({ pendingQuotes: (pendingTotals[0]?.total ?? 0) / 100, pendingQuotesCount, billedSales: (billedTotals[0]?.total ?? 0) / 100, receivable: (transactionTotals.find(item => item._id === 'receivable')?.total ?? 0) / 100, payable: (transactionTotals.find(item => item._id === 'payable')?.total ?? 0) / 100, receivableNext30Days: (next30DayTotals.find(item => item._id === 'receivable')?.total ?? 0) / 100, payableNext30Days: (next30DayTotals.find(item => item._id === 'payable')?.total ?? 0) / 100, overdue: 0, checks: 0, realizedBalance: 0 }); });
+app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
+  const ownerId = (req as any).userId as string;
+  const now = new Date();
+  const defaultFrom = new Date(now.getFullYear(), now.getMonth(), 1);
+  const defaultTo = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const fromInput = String(req.query.from ?? '');
+  const toInput = String(req.query.to ?? '');
+  const parsedFrom = fromInput ? new Date(`${fromInput}T00:00:00`) : defaultFrom;
+  const parsedTo = toInput ? new Date(`${toInput}T23:59:59.999`) : new Date(defaultTo.getTime() - 1);
+  const from = Number.isNaN(parsedFrom.getTime()) ? defaultFrom : parsedFrom;
+  const to = Number.isNaN(parsedTo.getTime()) ? new Date(defaultTo.getTime() - 1) : parsedTo;
+  const startOfToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const next30Days = new Date(startOfToday);
+  next30Days.setUTCDate(next30Days.getUTCDate() + 29);
+  next30Days.setUTCHours(23, 59, 59, 999);
+
+  const [
+    pendingQuotesCount,
+    pendingTotals,
+    billedTotals,
+    transactionTotals,
+    forecastRows,
+  ] = await Promise.all([
+    Quote.countDocuments({ ownerId, status: 'pending', issueDate: { $gte: from, $lte: to } }),
+    Quote.aggregate([{ $match: { ownerId, status: 'pending', issueDate: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$finalCents' } } }]),
+    Sale.aggregate([{ $match: { ownerId, status: 'billed', billedAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$totalCents' } } }]),
+    Transaction.aggregate([{ $match: { ownerId, status: 'open', dueDate: { $gte: from, $lte: to } } }, { $group: { _id: '$type', total: { $sum: '$amountCents' } } }]),
+    Transaction.aggregate<ForecastAggregateRow>([
+      { $match: { ownerId, status: 'open', dueDate: { $gte: startOfToday, $lte: next30Days } } },
+      {
+        $group: {
+          _id: {
+            date: { $dateToString: { format: '%Y-%m-%d', date: '$dueDate', timezone: 'UTC' } },
+            type: '$type',
+          },
+          total: { $sum: '$amountCents' },
+        },
+      },
+    ]),
+  ]);
+  const forecastNext30Days = buildForecastSeries(startOfToday, forecastRows);
+  const forecastTotals = forecastNext30Days.reduce(
+    (totals, day) => ({
+      receivableCents: totals.receivableCents + day.receivableCents,
+      payableCents: totals.payableCents + day.payableCents,
+    }),
+    { receivableCents: 0, payableCents: 0 },
+  );
+
+  return res.json({
+    pendingQuotes: (pendingTotals[0]?.total ?? 0) / 100,
+    pendingQuotesCount,
+    billedSales: (billedTotals[0]?.total ?? 0) / 100,
+    receivable: (transactionTotals.find(item => item._id === 'receivable')?.total ?? 0) / 100,
+    payable: (transactionTotals.find(item => item._id === 'payable')?.total ?? 0) / 100,
+    receivableNext30Days: forecastTotals.receivableCents / 100,
+    payableNext30Days: forecastTotals.payableCents / 100,
+    forecastNext30Days,
+    overdue: 0,
+    checks: 0,
+    realizedBalance: 0,
+  });
+});
 app.get('/api/account-plans', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; let plans = await AccountPlan.find({ ownerId, active: true }).sort({ code: 1 }).lean(); if (!plans.length) { await AccountPlan.insertMany([{ ownerId, name: 'Vendas de móveis planejados', code: '1.01', nature: 'income' }, { ownerId, name: 'Outros serviços', code: '1.02', nature: 'income' }, { ownerId, name: 'Materiais e insumos', code: '2.01', nature: 'expense' }, { ownerId, name: 'Fretes e entregas', code: '2.02', nature: 'expense' }, { ownerId, name: 'Despesas administrativas', code: '2.03', nature: 'expense' }, { ownerId, name: 'Impostos e taxas', code: '2.04', nature: 'expense' }]); plans = await AccountPlan.find({ ownerId, active: true }).sort({ code: 1 }).lean(); } return res.json(plans); });
 app.post('/api/account-plans', requireAuth, async (req, res) => { try { const ownerId = (req as any).userId as string; const { name, code, nature } = req.body as Record<string, string>; if (!name?.trim() || !code?.trim() || !['income', 'expense'].includes(nature)) return res.status(400).json({ message: 'Nome, código e natureza são obrigatórios.' }); return res.status(201).json(await AccountPlan.create({ ownerId, name: name.trim(), code: code.trim(), nature })); } catch { return res.status(400).json({ message: 'Não foi possível cadastrar o plano de contas.' }); } });
 app.get('/api/cost-centers', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; let centers = await CostCenter.find({ ownerId, active: true }).sort({ code: 1 }).lean(); if (!centers.length) { await CostCenter.insertMany([{ ownerId, name: 'Produção', code: '100' }, { ownerId, name: 'Instalação', code: '200' }, { ownerId, name: 'Administrativo', code: '300' }, { ownerId, name: 'Comercial', code: '400' }]); centers = await CostCenter.find({ ownerId, active: true }).sort({ code: 1 }).lean(); } return res.json(centers); });

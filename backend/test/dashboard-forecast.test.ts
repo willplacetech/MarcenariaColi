@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { buildForecastSeries } from '../src/dashboard/forecast.js';
+
+test('builds a 30-day forecast with daily totals and zero-value days', () => {
+  const forecast = buildForecastSeries(new Date(Date.UTC(2026, 11, 5)), [
+    { _id: { date: '2026-12-05', type: 'receivable' }, total: 25000 },
+    { _id: { date: '2026-12-05', type: 'receivable' }, total: 5000 },
+    { _id: { date: '2026-12-05', type: 'payable' }, total: 10000 },
+    { _id: { date: '2026-12-12', type: 'payable' }, total: 7000 },
+    { _id: { date: '2027-01-03', type: 'receivable' }, total: 4000 },
+    { _id: { date: '2027-01-04', type: 'receivable' }, total: 9000 },
+  ]);
+
+  assert.equal(forecast.length, 30);
+  assert.deepEqual(forecast[0], {
+    date: '2026-12-05',
+    receivableCents: 30000,
+    payableCents: 10000,
+  });
+  assert.deepEqual(forecast[1], {
+    date: '2026-12-06',
+    receivableCents: 0,
+    payableCents: 0,
+  });
+  assert.deepEqual(forecast[7], {
+    date: '2026-12-12',
+    receivableCents: 0,
+    payableCents: 7000,
+  });
+  assert.deepEqual(forecast[29], {
+    date: '2027-01-03',
+    receivableCents: 4000,
+    payableCents: 0,
+  });
+});

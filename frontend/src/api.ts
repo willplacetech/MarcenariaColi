@@ -35,11 +35,31 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   }
   return body as T;
 }
-export type DashboardSummary = { pendingQuotes: number; pendingQuotesCount: number; billedSales: number; receivable: number; payable: number; receivableNext30Days: number; payableNext30Days: number; overdue: number; checks: number; realizedBalance: number };
+export type DashboardForecastDay = { date: string; receivableCents: number; payableCents: number };
+export type DashboardSummary = { pendingQuotes: number; pendingQuotesCount: number; billedSales: number; receivable: number; payable: number; receivableNext30Days: number; payableNext30Days: number; forecastNext30Days?: DashboardForecastDay[]; overdue: number; checks: number; realizedBalance: number };
+
+function isForecastDay(value: unknown): value is DashboardForecastDay {
+  if (typeof value !== 'object' || value === null) return false;
+  const day = value as Record<string, unknown>;
+  const isAmount = (amount: unknown) => typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0;
+  if (typeof day.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day.date)) return false;
+  const parsedDate = new Date(`${day.date}T00:00:00.000Z`);
+  return !Number.isNaN(parsedDate.getTime())
+    && parsedDate.toISOString().slice(0, 10) === day.date
+    && isAmount(day.receivableCents)
+    && isAmount(day.payableCents);
+}
 
 export function isDashboardSummary(value: unknown): value is DashboardSummary {
   if (typeof value !== 'object' || value === null) return false;
   const summary = value as Record<string, unknown>;
-  return ['pendingQuotes', 'pendingQuotesCount', 'billedSales', 'receivable', 'payable', 'receivableNext30Days', 'payableNext30Days', 'overdue', 'checks', 'realizedBalance']
+  const hasValidMetrics = ['pendingQuotes', 'pendingQuotesCount', 'billedSales', 'receivable', 'payable', 'receivableNext30Days', 'payableNext30Days', 'overdue', 'checks', 'realizedBalance']
     .every(key => typeof summary[key] === 'number' && Number.isFinite(summary[key]));
+  const forecast = summary.forecastNext30Days;
+  const hasValidForecast = forecast === undefined || (
+    Array.isArray(forecast)
+    && forecast.length === 30
+    && forecast.every(isForecastDay)
+  );
+  return hasValidMetrics && hasValidForecast;
 }
