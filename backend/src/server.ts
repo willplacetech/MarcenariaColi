@@ -12,6 +12,7 @@ import { Quote, type QuoteDocument } from './models/Quote.js';
 import { Appointment } from './models/Appointment.js';
 import { parseAppointmentInput, parseDateRange } from './appointments/validation.js';
 import { buildForecastSeries, type ForecastAggregateRow } from './dashboard/forecast.js';
+import { createInstallments } from './finance/installments.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
@@ -141,7 +142,88 @@ app.post('/api/quotes', requireAuth, async (req, res) => { try { const ownerId =
 app.put('/api/quotes/:id', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; const quote = await Quote.findOneAndUpdate({ _id: req.params.id, ownerId, status: { $in: ['draft', 'pending'] } }, { $set: req.body }, { new: true, runValidators: true }); return quote ? res.json(quote) : res.status(404).json({ message: 'Orçamento não encontrado ou não pode mais ser editado.' }); });
 app.post('/api/quotes/:id/approve', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; const quote = await Quote.findOne({ _id: req.params.id, ownerId }); if (!quote) return res.status(404).json({ message: 'Orçamento não encontrado.' }); if (quote.status === 'approved') return res.json(await Sale.findOne({ quoteId: quote.id }).lean()); if (!['draft', 'pending'].includes(quote.status)) return res.status(409).json({ message: 'Este orçamento não pode ser aprovado.' }); const existingSale = await Sale.findOne({ quoteId: quote.id }); if (existingSale) { await Quote.updateOne({ _id: quote.id }, { $set: { status: 'approved' } }); return res.json(existingSale.toObject()); } const sale = await Sale.create({ ownerId, quoteId: quote.id, quoteNumber: quote.number, customerId: quote.customerId, customerName: quote.customerName, items: quote.items, totalCents: quote.finalCents, paymentTerms: quote.paymentTerms, status: 'pending_billing' }); await Quote.updateOne({ _id: quote.id }, { $set: { status: 'approved' } }); return res.status(201).json(sale); });
 app.get('/api/sales', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; return res.json(await Sale.find({ ownerId }).sort({ createdAt: -1 }).lean()); });
-app.post('/api/sales/:id/bill', requireAuth, async (req, res) => { try { const ownerId = (req as any).userId as string; const { paymentMethod, downPaymentCents = 0, dueDate } = req.body as { paymentMethod?: string; downPaymentCents?: number; dueDate?: string }; const sale = await Sale.findOne({ _id: req.params.id, ownerId, status: 'pending_billing' }); if (!sale) return res.status(409).json({ message: 'Venda não encontrada ou já faturada.' }); const advance = Math.max(0, Math.min(Number(downPaymentCents) || 0, sale.totalCents)); const balance = sale.totalCents - advance; const incomeAccount = await AccountPlan.findOne({ ownerId, active: true, nature: 'income' }).sort({ code: 1 }).lean(); const transactionIds: string[] = []; if (advance > 0) { const received = await Transaction.create({ ownerId, type: 'receivable', description: `Adiantamento venda #${sale.quoteNumber} - ${sale.customerName}`, amountCents: advance, dueDate: new Date(), status: 'paid', paidAt: new Date(), accountId: incomeAccount?._id.toString(), customerId: sale.customerId, contactName: sale.customerName, paymentMethod, notes: 'Recebimento de adiantamento no faturamento.' }); transactionIds.push(received.id); } if (balance > 0) { const pending = await Transaction.create({ ownerId, type: 'receivable', description: `Saldo venda #${sale.quoteNumber} - ${sale.customerName}`, amountCents: balance, dueDate: new Date(dueDate || new Date()), status: 'open', accountId: incomeAccount?._id.toString(), customerId: sale.customerId, contactName: sale.customerName, paymentMethod, notes: 'Saldo gerado automaticamente pelo faturamento.' }); transactionIds.push(pending.id); } sale.status = 'billed'; sale.billedAt = new Date(); sale.paymentMethod = paymentMethod; sale.downPaymentCents = advance; sale.balanceDueCents = balance; sale.dueDate = balance > 0 ? new Date(dueDate || new Date()) : undefined; sale.transactionIds = transactionIds; await sale.save(); return res.json(sale.toObject()); } catch (error) { console.error(error); return res.status(400).json({ message: 'Não foi possível concluir o faturamento.' }); } });
+app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
+  try {
+    const ownerId = (req as any).userId as string;
+    const { paymentMethod, downPaymentCents = 0, dueDate, installmentCount = 1 } = req.body as {
+      paymentMethod?: string;
+      downPaymentCents?: number;
+      dueDate?: string;
+      installmentCount?: number;
+    };
+    const sale = await Sale.findOne({ _id: req.params.id, ownerId, status: 'pending_billing' });
+    if (!sale) return res.status(409).json({ message: 'Venda não encontrada ou já faturada.' });
+
+    const advance = Math.max(0, Math.min(Number(downPaymentCents) || 0, sale.totalCents));
+    const balance = sale.totalCents - advance;
+    const parsedInstallmentCount = Number(installmentCount);
+    if (!Number.isInteger(parsedInstallmentCount) || parsedInstallmentCount < 1 || parsedInstallmentCount > 120) {
+      return res.status(400).json({ message: 'A quantidade de parcelas deve estar entre 1 e 120.' });
+    }
+
+    const firstDueDate = dueDate ? new Date(`${dueDate}T00:00:00.000Z`) : new Date();
+    if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(firstDueDate.getTime()) || firstDueDate.toISOString().slice(0, 10) !== dueDate)) {
+      return res.status(400).json({ message: 'Informe uma data válida para a primeira parcela.' });
+    }
+    let installments: ReturnType<typeof createInstallments> = [];
+    try {
+      installments = balance > 0 ? createInstallments(balance, parsedInstallmentCount, firstDueDate) : [];
+    } catch (error) {
+      if (error instanceof RangeError) return res.status(400).json({ message: error.message });
+      throw error;
+    }
+
+    const incomeAccount = await AccountPlan.findOne({ ownerId, active: true, nature: 'income' }).sort({ code: 1 }).lean();
+    const transactionIds: string[] = [];
+    if (advance > 0) {
+      const received = await Transaction.create({
+        ownerId,
+        type: 'receivable',
+        description: `Adiantamento venda #${sale.quoteNumber} - ${sale.customerName}`,
+        amountCents: advance,
+        dueDate: new Date(),
+        status: 'paid',
+        paidAt: new Date(),
+        accountId: incomeAccount?._id.toString(),
+        customerId: sale.customerId,
+        contactName: sale.customerName,
+        paymentMethod,
+        notes: 'Recebimento de adiantamento no faturamento.',
+      });
+      transactionIds.push(received.id);
+    }
+    if (installments.length) {
+      const pendingTransactions = await Transaction.insertMany(installments.map((installment, index) => ({
+        ownerId,
+        type: 'receivable' as const,
+        description: `Parcela ${index + 1}/${installments.length} venda #${sale.quoteNumber} - ${sale.customerName}`,
+        amountCents: installment.amountCents,
+        dueDate: installment.dueDate,
+        status: 'open' as const,
+        accountId: incomeAccount?._id.toString(),
+        customerId: sale.customerId,
+        contactName: sale.customerName,
+        paymentMethod,
+        notes: `Parcela gerada automaticamente pelo faturamento da venda #${sale.quoteNumber}.`,
+      })));
+      transactionIds.push(...pendingTransactions.map(transaction => transaction.id));
+    }
+
+    sale.status = 'billed';
+    sale.billedAt = new Date();
+    sale.paymentMethod = paymentMethod;
+    sale.downPaymentCents = advance;
+    sale.balanceDueCents = balance;
+    sale.dueDate = installments[0]?.dueDate;
+    sale.installmentCount = installments.length;
+    sale.transactionIds = transactionIds;
+    await sale.save();
+    return res.json(sale.toObject());
+  } catch (error) {
+    console.error(error);
+    return res.status(400).json({ message: 'Não foi possível concluir o faturamento.' });
+  }
+});
 async function start() {
   const mongoUri = process.env.MONGODB_URI?.trim();
   if (process.env.NODE_ENV === 'production' && !mongoUri) throw new Error('MONGODB_URI deve ser configurada em produção.');

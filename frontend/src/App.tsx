@@ -11,7 +11,7 @@ type Customer = { _id: string; type: 'individual' | 'company'; name: string; doc
 type CompanySettings = { tradeName: string; legalName?: string; document?: string; phone?: string; email?: string; address?: string; pixKey?: string; bankDetails?: string; quoteIntro?: string; quoteThanks?: string; warrantyText?: string; defaultPaymentTerms?: string; defaultDeliveryTime?: string; defaultQuoteValidityDays: number; generalNotes?: string; logoDataUrl?: string };
 type QuoteItem = { description: string; quantity: number; unit: string; unitPriceCents: number; totalCents: number; unitPriceInput?: string }; type QuoteEnvironment = { name: string; items: QuoteItem[] };
 type Quote = { _id: string; number: number; customerId: string; customerName: string; projectDescription?: string; environment?: string; environments?: QuoteEnvironment[]; environmentsEnabled?: boolean; items: QuoteItem[]; subtotalCents: number; discountCents: number; discountPercent: number; finalCents: number; deliveryTime?: string; paymentTerms?: string; validityDays: number; notes?: string; status: string; issueDate: string; city?: string; state?: string };
-type Sale = { _id: string; quoteNumber: number; quoteId: string; customerName: string; totalCents: number; status: 'pending_billing' | 'billed' | 'cancelled'; approvedAt: string; billedAt?: string; paymentMethod?: string; downPaymentCents?: number; balanceDueCents?: number; dueDate?: string };
+type Sale = { _id: string; quoteNumber: number; quoteId: string; customerName: string; totalCents: number; status: 'pending_billing' | 'billed' | 'cancelled'; approvedAt: string; billedAt?: string; paymentMethod?: string; downPaymentCents?: number; balanceDueCents?: number; dueDate?: string; installmentCount?: number };
 type Transaction = { _id: string; customerId?: string; type: 'receivable' | 'payable'; description: string; amountCents: number; dueDate: string; status: 'open' | 'paid' | 'cancelled'; notes?: string; paidAt?: string; accountId?: string; costCenterId?: string; contactName?: string; paymentMethod?: string; recurrence?: string };
 type CustomerHistory = { quotes: Quote[]; sales: Sale[]; transactions: Transaction[] };
 type AccountPlan = { _id: string; name: string; code: string; nature: 'income' | 'expense' };
@@ -193,7 +193,100 @@ function FinancePage() {
   return <main className="content"><section className="page-toolbar"><div><p className="eyebrow">CONTROLE FINANCEIRO</p><h2>Financeiro</h2><p className="page-subtitle">Acompanhe contas a receber e a pagar.</p></div><button className="primary" onClick={() => setOpen(true)}><Plus size={18} /> Novo lançamento</button></section>{error && <div className="error">{error}</div>}<div className="metric-grid finance-metrics"><article className="metric-card"><p>A receber em aberto</p><strong>{money(openReceivables / 100)}</strong></article><article className="metric-card"><p>A pagar em aberto</p><strong>{money(openPayables / 100)}</strong></article></div><div className="finance-filters"><select value={filterType} onChange={e => setFilterType(e.target.value)}><option value="all">Todos os tipos</option><option value="receivable">A receber</option><option value="payable">A pagar</option></select><select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}><option value="all">Todos os status</option><option value="open">Em aberto</option><option value="paid">Pagos</option></select></div><section className="quote-list finance-list">{transactions.length ? transactions.map(transaction => <article className="quote-card" key={transaction._id}><div className="quote-info"><strong>{transaction.description}</strong><small>{transaction.type === 'receivable' ? 'A receber' : 'A pagar'} · Vencimento {new Date(transaction.dueDate).toLocaleDateString('pt-BR')} · {accounts.find(item => item._id === transaction.accountId)?.name ?? 'Sem conta'} · {centers.find(item => item._id === transaction.costCenterId)?.name ?? 'Sem centro'}</small></div><span className={`status-pill ${transaction.status}`}>{transaction.status === 'open' ? 'Em aberto' : transaction.status === 'paid' ? 'Pago' : 'Cancelado'}</span><strong className="quote-value">{money(transaction.amountCents / 100)}</strong>{transaction.status === 'open' && <button className="approve-button" onClick={() => { setSelectedTransaction(transaction); setSettlementPayment(transaction.paymentMethod || 'pix'); }}>Dar baixa</button>}</article>) : <div className="empty-list"><WalletCards size={30} /><strong>Nenhum lançamento financeiro</strong><p>Registre sua primeira conta.</p></div>}</section>{open && <div className="modal-backdrop"><form className="modal-card" onSubmit={save}><div className="modal-header"><div><p className="eyebrow">NOVO LANÇAMENTO</p><h3>Registrar conta</h3></div><button type="button" className="icon-button" onClick={() => setOpen(false)}><X /></button></div><div className="boleto-reader"><div><strong>Ler boleto com IA</strong><small>Envie uma foto ou use a câmera para preencher valor, vencimento e descrição.</small></div><label className="upload-button">Tirar foto<input type="file" accept="image/*" capture="environment" onChange={e => setBoletoFile(e.target.files?.[0] ?? null)} /></label><label className="upload-button">Escolher arquivo<input type="file" accept="image/*" onChange={e => setBoletoFile(e.target.files?.[0] ?? null)} /></label>{boletoFile && <button type="button" className="primary" onClick={readBoleto} disabled={boletoReading}>{boletoReading ? 'Interpretando...' : 'Interpretar boleto'}</button>}</div><div className="form-grid"><label>Tipo<select value={form.type} onChange={e => setForm({ ...form, type: e.target.value as Transaction['type'] })}><option value="payable">A pagar</option><option value="receivable">A receber</option></select></label><label>Valor<input type="number" min="0.01" step="0.01" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} required /></label><label className="wide">Descrição<input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} required /></label><label>Vencimento<input type="date" value={form.dueDate} onChange={e => setForm({ ...form, dueDate: e.target.value })} required /></label><label>Plano de contas<select value={form.accountId} onChange={e => setForm({ ...form, accountId: e.target.value })} required><option value="">Selecione uma conta</option>{accounts.filter(item => item.nature === (form.type === 'receivable' ? 'income' : 'expense')).map(account => <option key={account._id} value={account._id}>{account.code} - {account.name}</option>)}</select></label><label>Centro de custo<select value={form.costCenterId} onChange={e => setForm({ ...form, costCenterId: e.target.value })}><option value="">Sem centro</option>{centers.map(center => <option key={center._id} value={center._id}>{center.code} - {center.name}</option>)}</select></label><label>Contato/Fornecedor<input value={form.contactName} onChange={e => setForm({ ...form, contactName: e.target.value })} /></label><label>Cliente relacionado<select value={form.customerId} onChange={e => setForm({ ...form, customerId: e.target.value })}><option value="">Sem cliente vinculado</option>{customers.map(customer => <option key={customer._id} value={customer._id}>{customer.name}</option>)}</select></label><label>Forma de pagamento<select value={form.paymentMethod} onChange={e => setForm({ ...form, paymentMethod: e.target.value as NonNullable<Transaction['paymentMethod']> })}><option value="boleto">Boleto</option><option value="pix">PIX</option><option value="transfer">Transferência</option><option value="cash">Dinheiro</option><option value="card">Cartão</option><option value="other">Outro</option></select></label><label>Recorrência<select value={form.recurrence} onChange={e => setForm({ ...form, recurrence: e.target.value as NonNullable<Transaction['recurrence']> })}><option value="none">Não recorrente</option><option value="monthly">Mensal</option><option value="yearly">Anual</option></select></label><label className="wide">Observações<textarea value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></label></div><div className="modal-actions"><button type="button" className="secondary" onClick={() => setOpen(false)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? 'Salvando...' : 'Salvar lançamento'}</button></div></form></div>}{selectedTransaction && <div className="modal-backdrop"><form className="modal-card" onSubmit={pay}><div className="modal-header"><div><p className="eyebrow">BAIXA FINANCEIRA</p><h3>{selectedTransaction.type === 'receivable' ? 'Confirmar recebimento' : 'Confirmar pagamento'}</h3></div><button type="button" className="icon-button" onClick={() => setSelectedTransaction(null)}><X /></button></div><div className="billing-summary"><strong>{selectedTransaction.description}</strong><span>Valor: {money(selectedTransaction.amountCents / 100)}</span><span>Vencimento: {new Date(selectedTransaction.dueDate).toLocaleDateString('pt-BR')}</span></div><label>Forma de pagamento<select value={settlementPayment} onChange={e => setSettlementPayment(e.target.value)}><option value="pix">PIX</option><option value="boleto">Boleto</option><option value="transfer">Transferência</option><option value="cash">Dinheiro</option><option value="card">Cartão</option><option value="other">Outro</option></select></label><div className="modal-actions"><button type="button" className="secondary" onClick={() => setSelectedTransaction(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? 'Confirmando...' : selectedTransaction.type === 'receivable' ? 'Confirmar recebimento' : 'Confirmar pagamento'}</button></div></form></div>}</main>;
 }
 
-function SalesPage() { const [sales, setSales] = useState<Sale[]>([]), [error, setError] = useState(''), [selectedSale, setSelectedSale] = useState<Sale | null>(null), [billing, setBilling] = useState({ paymentMethod: 'pix', downPayment: '', dueDate: new Date().toISOString().slice(0, 10) }), [busy, setBusy] = useState(false); async function load() { setSales(await request<Sale[]>('/sales')); } useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : 'Erro ao carregar vendas.')); }, []); function openBilling(sale: Sale) { setSelectedSale(sale); setBilling({ paymentMethod: 'pix', downPayment: '', dueDate: new Date().toISOString().slice(0, 10) }); } async function bill(e: React.FormEvent) { e.preventDefault(); if (!selectedSale) return; const downPaymentCents = Math.round(Number(billing.downPayment.replace(',', '.')) * 100) || 0; if (downPaymentCents < 0 || downPaymentCents > selectedSale.totalCents) { setError('O adiantamento não pode ser maior que o total da venda.'); return; } setBusy(true); setError(''); try { await request(`/sales/${selectedSale._id}/bill`, { method: 'POST', body: JSON.stringify({ paymentMethod: billing.paymentMethod, downPaymentCents, dueDate: billing.dueDate }) }); setSelectedSale(null); await load(); } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível faturar.'); } finally { setBusy(false); } } const balancePreview = selectedSale ? Math.max(0, selectedSale.totalCents - (Math.round(Number(billing.downPayment.replace(',', '.')) * 100) || 0)) : 0; return <main className="content"><section className="page-toolbar"><div><p className="eyebrow">COMERCIAL</p><h2>Vendas e faturamento</h2><p className="page-subtitle">Fature a venda e defina o recebimento, adiantamento e saldo.</p></div></section>{error && <div className="error">{error}</div>}<section className="quote-list">{sales.length ? sales.map(sale => <article className="quote-card" key={sale._id}><div className="quote-number">#{sale.quoteNumber}</div><div className="quote-info"><strong>{sale.customerName}</strong><small>Aprovada em {new Date(sale.approvedAt).toLocaleDateString('pt-BR')}{sale.status === 'billed' && ` · Adiantamento ${money((sale.downPaymentCents ?? 0) / 100)} · Saldo ${money((sale.balanceDueCents ?? 0) / 100)}`}</small></div><span className={`status-pill ${sale.status}`}>{sale.status === 'pending_billing' ? 'Pendente de faturamento' : sale.status === 'billed' ? 'Faturada' : 'Cancelada'}</span><strong className="quote-value">{money(sale.totalCents / 100)}</strong>{sale.status === 'pending_billing' && <button className="approve-button" onClick={() => openBilling(sale)}>Faturar e receber</button>}</article>) : <div className="empty-list"><BriefcaseBusiness size={30} /><strong>Nenhuma venda aprovada</strong><p>Aprove um orçamento para iniciar o faturamento.</p></div>}</section>{selectedSale && <div className="modal-backdrop"><form className="modal-card" onSubmit={bill}><div className="modal-header"><div><p className="eyebrow">RECEBIMENTO DA VENDA</p><h3>Faturar venda #{selectedSale.quoteNumber}</h3></div><button type="button" className="icon-button" onClick={() => setSelectedSale(null)}><X /></button></div><div className="billing-summary"><strong>{selectedSale.customerName}</strong><span>Total da venda: {money(selectedSale.totalCents / 100)}</span></div><div className="form-grid"><label>Forma de pagamento<select value={billing.paymentMethod} onChange={e => setBilling({ ...billing, paymentMethod: e.target.value })}><option value="pix">PIX</option><option value="boleto">Boleto</option><option value="transfer">Transferência</option><option value="cash">Dinheiro</option><option value="card">Cartão</option><option value="other">Outro</option></select></label><label>Adiantamento recebido<input type="text" inputMode="decimal" placeholder="0,00" value={billing.downPayment} onChange={e => setBilling({ ...billing, downPayment: e.target.value })} /><small>Valor recebido agora. Pode ser 50% ou outro valor.</small></label><label>Vencimento do saldo<input type="date" value={billing.dueDate} onChange={e => setBilling({ ...billing, dueDate: e.target.value })} required /><small>Usado somente se houver saldo pendente.</small></label></div><div className="billing-totals"><span>Adiantamento: <strong>{money((selectedSale.totalCents - balancePreview) / 100)}</strong></span><span>Ficará no financeiro: <strong>{money(balancePreview / 100)}</strong></span></div><div className="modal-actions"><button type="button" className="secondary" onClick={() => setSelectedSale(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? 'Faturando...' : 'Confirmar faturamento'}</button></div></form></div>}</main>; }
+function SalesPage() {
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [error, setError] = useState('');
+  const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
+  const [billing, setBilling] = useState({
+    paymentMethod: 'pix',
+    downPayment: '',
+    dueDate: new Date().toISOString().slice(0, 10),
+    installmentCount: '1',
+  });
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setSales(await request<Sale[]>('/sales'));
+  }
+
+  useEffect(() => {
+    load().catch(error => setError(error instanceof Error ? error.message : 'Erro ao carregar vendas.'));
+  }, []);
+
+  function openBilling(sale: Sale) {
+    setSelectedSale(sale);
+    setBilling({
+      paymentMethod: 'pix',
+      downPayment: '',
+      dueDate: new Date().toISOString().slice(0, 10),
+      installmentCount: '1',
+    });
+  }
+
+  async function bill(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selectedSale) return;
+
+    const downPaymentCents = Math.round(Number(billing.downPayment.replace(',', '.')) * 100) || 0;
+    const installmentCount = Number(billing.installmentCount);
+    if (downPaymentCents < 0 || downPaymentCents > selectedSale.totalCents) {
+      setError('O adiantamento não pode ser maior que o total da venda.');
+      return;
+    }
+    if (!Number.isInteger(installmentCount) || installmentCount < 1 || installmentCount > 120) {
+      setError('A quantidade de parcelas deve estar entre 1 e 120.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    try {
+      await request(`/sales/${selectedSale._id}/bill`, {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentMethod: billing.paymentMethod,
+          downPaymentCents,
+          dueDate: billing.dueDate,
+          installmentCount,
+        }),
+      });
+      setSelectedSale(null);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível faturar.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const balancePreview = selectedSale
+    ? Math.max(0, selectedSale.totalCents - (Math.round(Number(billing.downPayment.replace(',', '.')) * 100) || 0))
+    : 0;
+
+  return <main className="content">
+    <section className="page-toolbar"><div><p className="eyebrow">COMERCIAL</p><h2>Vendas e faturamento</h2><p className="page-subtitle">Fature a venda e defina o recebimento, adiantamento e saldo.</p></div></section>
+    {error && <div className="error">{error}</div>}
+    <section className="quote-list">{sales.length ? sales.map(sale => <article className="quote-card" key={sale._id}>
+      <div className="quote-number">#{sale.quoteNumber}</div>
+      <div className="quote-info"><strong>{sale.customerName}</strong><small>Aprovada em {new Date(sale.approvedAt).toLocaleDateString('pt-BR')}{sale.status === 'billed' && ` · Adiantamento ${money((sale.downPaymentCents ?? 0) / 100)} · Saldo ${money((sale.balanceDueCents ?? 0) / 100)}${sale.balanceDueCents ? ` · ${sale.installmentCount ?? 1} parcela(s)` : ''}`}</small></div>
+      <span className={`status-pill ${sale.status}`}>{sale.status === 'pending_billing' ? 'Pendente de faturamento' : sale.status === 'billed' ? 'Faturada' : 'Cancelada'}</span>
+      <strong className="quote-value">{money(sale.totalCents / 100)}</strong>
+      {sale.status === 'pending_billing' && <button className="approve-button" onClick={() => openBilling(sale)}>Faturar e receber</button>}
+    </article>) : <div className="empty-list"><BriefcaseBusiness size={30} /><strong>Nenhuma venda aprovada</strong><p>Aprove um orçamento para iniciar o faturamento.</p></div>}</section>
+    {selectedSale && <div className="modal-backdrop"><form className="modal-card" onSubmit={bill}>
+      <div className="modal-header"><div><p className="eyebrow">RECEBIMENTO DA VENDA</p><h3>Faturar venda #{selectedSale.quoteNumber}</h3></div><button type="button" className="icon-button" onClick={() => setSelectedSale(null)}><X /></button></div>
+      <div className="billing-summary"><strong>{selectedSale.customerName}</strong><span>Total da venda: {money(selectedSale.totalCents / 100)}</span></div>
+      <div className="form-grid">
+        <label>Forma de pagamento<select value={billing.paymentMethod} onChange={event => setBilling({ ...billing, paymentMethod: event.target.value })}><option value="pix">PIX</option><option value="boleto">Boleto</option><option value="transfer">Transferência</option><option value="cash">Dinheiro</option><option value="card">Cartão</option><option value="other">Outro</option></select></label>
+        <label>Adiantamento recebido<input type="text" inputMode="decimal" placeholder="0,00" value={billing.downPayment} onChange={event => setBilling({ ...billing, downPayment: event.target.value })} /><small>Valor recebido agora. Pode ser 50% ou outro valor.</small></label>
+        <label>Vencimento da primeira parcela<input type="date" value={billing.dueDate} onChange={event => setBilling({ ...billing, dueDate: event.target.value })} required /><small>As demais parcelas vencem mensalmente.</small></label>
+        <label>Parcelas do saldo<input type="number" min="1" max="120" step="1" value={billing.installmentCount} onChange={event => setBilling({ ...billing, installmentCount: event.target.value })} required /><small>Informe de 1 a 120 parcelas.</small></label>
+      </div>
+      <div className="billing-totals"><span>Adiantamento: <strong>{money((selectedSale.totalCents - balancePreview) / 100)}</strong></span><span>Saldo a receber: <strong>{money(balancePreview / 100)}</strong></span></div>
+      <div className="modal-actions"><button type="button" className="secondary" onClick={() => setSelectedSale(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? 'Faturando...' : 'Confirmar faturamento'}</button></div>
+    </form></div>}
+  </main>;
+}
 
 const blankCustomer: Omit<Customer, '_id'> = { type: 'individual', name: '' };
 function CustomersPage() {
