@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Bell, BriefcaseBusiness, Building2, CheckCircle2, ChevronRight, CircleDollarSign, FileText, LayoutDashboard, LogOut, MapPin, Menu, Pencil, Plus, Receipt, Search, Send, Settings, Trash2, Users, WalletCards, X } from 'lucide-react';
-import { DashboardSummary, request } from './api';
+import { ApiError, DashboardSummary, isDashboardSummary, request } from './api';
 
 type Page = 'dashboard' | 'quotes' | 'sales' | 'finance' | 'customers' | 'settings';
 const empty: DashboardSummary = { pendingQuotes: 0, pendingQuotesCount: 0, billedSales: 0, receivable: 0, payable: 0, overdue: 0, checks: 0, realizedBalance: 0 };
 const nav: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [{ id: 'dashboard', label: 'Visão geral', icon: LayoutDashboard }, { id: 'quotes', label: 'Orçamentos', icon: FileText }, { id: 'sales', label: 'Vendas', icon: BriefcaseBusiness }, { id: 'finance', label: 'Financeiro', icon: WalletCards }, { id: 'customers', label: 'Clientes', icon: Users }, { id: 'settings', label: 'Configurações', icon: Settings }];
-const money = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const money = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '—';
 type Customer = { _id: string; type: 'individual' | 'company'; name: string; document?: string; phone?: string; whatsapp?: string; email?: string; zipCode?: string; address?: string; number?: string; complement?: string; neighborhood?: string; city?: string; state?: string; notes?: string };
 type CompanySettings = { tradeName: string; legalName?: string; document?: string; phone?: string; email?: string; address?: string; pixKey?: string; bankDetails?: string; quoteIntro?: string; quoteThanks?: string; warrantyText?: string; defaultPaymentTerms?: string; defaultDeliveryTime?: string; defaultQuoteValidityDays: number; generalNotes?: string; logoDataUrl?: string };
 type QuoteItem = { description: string; quantity: number; unit: string; unitPriceCents: number; totalCents: number; unitPriceInput?: string }; type QuoteEnvironment = { name: string; items: QuoteItem[] };
@@ -84,7 +84,70 @@ type DashboardPeriod = { mode: 'month' | 'year' | 'custom'; from: string; to: st
 const localDateInput = (date: Date) => { const year = date.getFullYear(); const month = String(date.getMonth() + 1).padStart(2, '0'); const day = String(date.getDate()).padStart(2, '0'); return `${year}-${month}-${day}`; };
 const dashboardPeriodFor = (mode: DashboardPeriod['mode']): DashboardPeriod => { const now = new Date(); if (mode === 'year') return { mode, from: `${now.getFullYear()}-01-01`, to: `${now.getFullYear()}-12-31` }; return { mode, from: localDateInput(new Date(now.getFullYear(), now.getMonth(), 1)), to: localDateInput(new Date(now.getFullYear(), now.getMonth() + 1, 0)) }; };
 
-function App() { const [token, setToken] = useState(() => localStorage.getItem('marcenaria_token')); const [page, setPage] = useState<Page>('dashboard'); const [summary, setSummary] = useState(empty); const [period, setPeriod] = useState<DashboardPeriod>(() => dashboardPeriodFor('month')); const [menu, setMenu] = useState(false); useEffect(() => { if (token) request<DashboardSummary>(`/dashboard/summary?from=${period.from}&to=${period.to}`).then(setSummary).catch(() => { localStorage.removeItem('marcenaria_token'); setToken(null); }); }, [token, period]); if (!token) return <Auth onLogin={() => setToken(localStorage.getItem('marcenaria_token'))} />; const current = nav.find(i => i.id === page)!; const content = page === 'dashboard' ? <Dashboard summary={summary} setPage={setPage} period={period} setPeriod={setPeriod} /> : page === 'quotes' ? <QuotesPage /> : page === 'sales' ? <SalesPage /> : page === 'finance' ? <FinancePage /> : page === 'customers' ? <CustomersPage /> : page === 'settings' ? <SettingsPage /> : <div className="empty-page"><current.icon size={42} /><h2>{current.label}</h2><p>Este módulo será desenvolvido na próxima etapa.</p><button className="primary" onClick={() => setPage('dashboard')}>Voltar ao dashboard</button></div>; return <div className="app-shell"><aside className={menu ? 'sidebar open' : 'sidebar'}><div className="sidebar-brand"><LogoMark small /><span>Coli<br /><strong>Marcenaria</strong></span><button className="close-menu" onClick={() => setMenu(false)}><X size={18} /></button></div><nav>{nav.map(({ id, label, icon: Icon }) => <button className={page === id ? 'nav-item active' : 'nav-item'} key={id} onClick={() => { setPage(id); setMenu(false); }}><Icon size={19} />{label}</button>)}</nav><div className="sidebar-bottom"><div className="help-card"><p>Precisa de ajuda?</p><small>Veja como aproveitar melhor o sistema.</small><ChevronRight size={16} /></div><button className="nav-item" onClick={() => { localStorage.removeItem('marcenaria_token'); setToken(null); }}><LogOut size={18} />Sair</button></div></aside><div className="main"><header><button className="menu-button" onClick={() => setMenu(true)}><Menu /></button><div><p className="breadcrumb">Coli Marcenaria / <strong>{current.label}</strong></p><h1>{current.label}</h1></div><div className="header-actions"><button className="icon-button"><Bell size={19} /></button><LogoMark small /></div></header>{content}</div></div>; }
+function App() {
+  const [token, setToken] = useState(() => localStorage.getItem('marcenaria_token'));
+  const [page, setPage] = useState<Page>('dashboard');
+  const [summary, setSummary] = useState(empty);
+  const [summaryError, setSummaryError] = useState('');
+  const [period, setPeriod] = useState<DashboardPeriod>(() => dashboardPeriodFor('month'));
+  const [menu, setMenu] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    setSummaryError('');
+    request<unknown>(`/dashboard/summary?from=${period.from}&to=${period.to}`)
+      .then(value => {
+        if (!isDashboardSummary(value)) {
+          throw new Error('A API retornou um resumo incompleto. Confira se VITE_API_URL aponta para a versão atual do backend.');
+        }
+        setSummary(value);
+      })
+      .catch(error => {
+        if (error instanceof ApiError && error.status === 401) {
+          localStorage.removeItem('marcenaria_token');
+          setToken(null);
+          return;
+        }
+        setSummaryError(error instanceof Error ? error.message : 'Não foi possível carregar os indicadores.');
+      });
+  }, [token, period]);
+
+  if (!token) return <Auth onLogin={() => setToken(localStorage.getItem('marcenaria_token'))} />;
+  const current = nav.find(i => i.id === page)!;
+  const content = page === 'dashboard'
+    ? <Dashboard summary={summary} setPage={setPage} period={period} setPeriod={setPeriod} />
+    : page === 'quotes'
+      ? <QuotesPage />
+      : page === 'sales'
+        ? <SalesPage />
+        : page === 'finance'
+          ? <FinancePage />
+          : page === 'customers'
+            ? <CustomersPage />
+            : page === 'settings'
+              ? <SettingsPage />
+              : <div className="empty-page"><current.icon size={42} /><h2>{current.label}</h2><p>Este módulo será desenvolvido na próxima etapa.</p><button className="primary" onClick={() => setPage('dashboard')}>Voltar ao dashboard</button></div>;
+
+  return <div className="app-shell">
+    <aside className={menu ? 'sidebar open' : 'sidebar'}>
+      <div className="sidebar-brand"><LogoMark small /><span>Coli<br /><strong>Marcenaria</strong></span><button className="close-menu" onClick={() => setMenu(false)}><X size={18} /></button></div>
+      <nav>{nav.map(({ id, label, icon: Icon }) => <button className={page === id ? 'nav-item active' : 'nav-item'} key={id} onClick={() => { setPage(id); setMenu(false); }}><Icon size={19} />{label}</button>)}</nav>
+      <div className="sidebar-bottom">
+        <div className="help-card"><p>Precisa de ajuda?</p><small>Veja como aproveitar melhor o sistema.</small><ChevronRight size={16} /></div>
+        <button className="nav-item" onClick={() => { localStorage.removeItem('marcenaria_token'); setToken(null); }}><LogOut size={18} />Sair</button>
+      </div>
+    </aside>
+    <div className="main">
+      <header>
+        <button className="menu-button" onClick={() => setMenu(true)}><Menu /></button>
+        <div><p className="breadcrumb">Coli Marcenaria / <strong>{current.label}</strong></p><h1>{current.label}</h1></div>
+        <div className="header-actions"><button className="icon-button"><Bell size={19} /></button><LogoMark small /></div>
+      </header>
+      {page === 'dashboard' && summaryError && <div className="error" role="alert">{summaryError}</div>}
+      {content}
+    </div>
+  </div>;
+}
 
 function Dashboard({ summary, setPage, period, setPeriod }: { summary: DashboardSummary; setPage: (page: Page) => void; period: DashboardPeriod; setPeriod: (period: DashboardPeriod) => void }) { const cards = [['Orçamentos pendentes', money(summary.pendingQuotes), `${summary.pendingQuotesCount} aguardando aprovação`, FileText, 'wood'], ['Vendas faturadas', money(summary.billedSales), 'No período selecionado', CircleDollarSign, 'green'], ['A receber', money(summary.receivable), 'Em aberto no período', WalletCards, 'blue'], ['A pagar', money(summary.payable), 'Em aberto no período', Receipt, 'orange']] as const; return <main className="content"><section className="welcome"><div><p className="eyebrow">VISÃO GERAL</p><h2>Bom dia, vamos cuidar<br />do seu negócio?</h2></div><button className="primary" onClick={() => setPage('quotes')}><Plus size={18} /> Novo orçamento</button></section><div className="dashboard-period"><div><strong>Filtrar dashboard</strong><small>Escolha o período para atualizar os indicadores.</small></div><select value={period.mode} onChange={e => setPeriod(dashboardPeriodFor(e.target.value as DashboardPeriod['mode']))}><option value="month">Este mês</option><option value="year">Este ano</option><option value="custom">Período personalizado</option></select>{period.mode === 'custom' && <><input type="date" aria-label="Data inicial" value={period.from} onChange={e => setPeriod({ ...period, from: e.target.value })} /><span>até</span><input type="date" aria-label="Data final" value={period.to} onChange={e => setPeriod({ ...period, to: e.target.value })} /></>}</div><div className="metric-grid">{cards.map(([title, value, note, Icon, tone]) => <article className="metric-card" key={title}><div className={`metric-icon ${tone}`}><Icon size={21} /></div><p>{title}</p><strong>{value}</strong><small>{note}</small></article>)}</div><section className="dashboard-grid"><article className="panel chart-panel"><div className="panel-heading"><div><h3>Movimentação financeira</h3><p>Dados do período selecionado</p></div><span className="period-button">{period.mode === 'month' ? 'Este mês' : period.mode === 'year' ? 'Este ano' : 'Personalizado'}</span></div><div className="chart"><div className="chart-y"><span>R$ 20k</span><span>R$ 10k</span><span>R$ 0</span></div><div className="chart-body"><div className="bars">{['Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov'].map((month, i) => <div className="bar-group" key={month}><div className="bars-fill"><i style={{ height: `${[35, 54, 42, 75, 58, 88][i]}%` }} /><i className="bar-receive" style={{ height: `${[22, 35, 31, 48, 44, 62][i]}%` }} /></div><span>{month}</span></div>)}</div><div className="legend"><span><i className="legend-paid" /> Recebido</span><span><i className="legend-billed" /> Faturado</span></div></div></div></article><article className="panel shortcuts"><div className="panel-heading"><div><h3>Acesso rápido</h3><p>O que você deseja fazer?</p></div></div>{[['Novo orçamento', 'Crie uma proposta para seu cliente.', FileText, 'quotes'], ['Nova despesa', 'Registre uma conta a pagar.', Receipt, 'finance'], ['Novo cliente', 'Cadastre um novo cliente.', Users, 'customers']].map(([label, desc, Icon, target]) => <button className="shortcut" key={label as string} onClick={() => setPage(target as Page)}><span className="shortcut-icon"><Icon size={18} /></span><span><strong>{label as string}</strong><small>{desc as string}</small></span><ChevronRight size={17} /></button>)}</article></section><section className="bottom-grid"><article className="notice-card"><div className="notice-icon"><CheckCircle2 size={22} /></div><div><strong>Comece pelo seu primeiro orçamento</strong><p>Cadastre clientes e transforme oportunidades em vendas.</p></div><button onClick={() => setPage('customers')}>Cadastrar cliente <ArrowRight size={16} /></button></article><article className="panel balance"><div><p>Saldo realizado</p><strong>{money(summary.realizedBalance)}</strong><small>Entradas menos saídas efetivadas</small></div><div className="balance-icon"><CircleDollarSign size={24} /></div></article></section></main>; }
 export default App;
