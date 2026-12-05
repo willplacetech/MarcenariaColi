@@ -35,11 +35,11 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   }
   return body as T;
 }
-export type DashboardSummary = { pendingQuotes: number; pendingQuotesCount: number; billedSales: number; receivable: number; payable: number; overdue: number; checks: number; realizedBalance: number };
+export type DashboardSummary = { pendingQuotes: number; pendingQuotesCount: number; billedSales: number; receivable: number; payable: number; receivableNext30Days: number; payableNext30Days: number; overdue: number; checks: number; realizedBalance: number };
 
 export function isDashboardSummary(value: unknown): value is DashboardSummary {
   if (typeof value !== 'object' || value === null) return false;
   const summary = value as Record<string, unknown>;
-  return ['pendingQuotes', 'pendingQuotesCount', 'billedSales', 'receivable', 'payable', 'overdue', 'checks', 'realizedBalance']
+  return ['pendingQuotes', 'pendingQuotesCount', 'billedSales', 'receivable', 'payable', 'receivableNext30Days', 'payableNext30Days', 'overdue', 'checks', 'realizedBalance']
     .every(key => typeof summary[key] === 'number' && Number.isFinite(summary[key]));
 }
