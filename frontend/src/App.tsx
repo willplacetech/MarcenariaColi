@@ -4,7 +4,7 @@ import { ApiError, DashboardSummary, isDashboardSummary, request } from './api';
 import DashboardCalendar, { type CalendarFilter } from './DashboardCalendar';
 
 type Page = 'dashboard' | 'quotes' | 'sales' | 'finance' | 'customers' | 'settings';
-const empty: DashboardSummary = { pendingQuotes: 0, pendingQuotesCount: 0, billedSales: 0, receivable: 0, payable: 0, receivableNext30Days: 0, payableNext30Days: 0, forecastNext30Days: [], overdue: 0, checks: 0, realizedBalance: 0 };
+const empty: DashboardSummary = { pendingQuotes: 0, pendingQuotesCount: 0, billedSales: 0, receivable: 0, payable: 0, receivableNext30Days: 0, payableNext30Days: 0, forecastNext30Days: [], cashFlowMonth: [], overdue: 0, checks: 0, realizedBalance: 0 };
 const nav: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [{ id: 'dashboard', label: 'Visão geral', icon: LayoutDashboard }, { id: 'quotes', label: 'Orçamentos', icon: FileText }, { id: 'sales', label: 'Vendas', icon: BriefcaseBusiness }, { id: 'finance', label: 'Financeiro', icon: WalletCards }, { id: 'customers', label: 'Clientes', icon: Users }, { id: 'settings', label: 'Configurações', icon: Settings }];
 const money = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '—';
 type Customer = { _id: string; type: 'individual' | 'company'; name: string; document?: string; phone?: string; whatsapp?: string; email?: string; zipCode?: string; address?: string; number?: string; complement?: string; neighborhood?: string; city?: string; state?: string; notes?: string };
@@ -381,10 +381,10 @@ function App() {
   </div>;
 }
 
-function ForecastChart({ days }: { days?: DashboardSummary['forecastNext30Days'] }) {
-  const forecastDays = days ?? [];
-  const weeks = Array.from({ length: Math.ceil(forecastDays.length / 7) }, (_, index) => {
-    const daysInWeek = forecastDays.slice(index * 7, index * 7 + 7);
+function ForecastChart({ days }: { days?: DashboardSummary['cashFlowMonth'] }) {
+  const cashFlowDays = days ?? [];
+  const weeks = Array.from({ length: Math.ceil(cashFlowDays.length / 7) }, (_, index) => {
+    const daysInWeek = cashFlowDays.slice(index * 7, index * 7 + 7);
     const startDate = new Date(`${daysInWeek[0].date}T12:00:00`);
     const endDate = new Date(`${daysInWeek[daysInWeek.length - 1].date}T12:00:00`);
     const startParts = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short' }).formatToParts(startDate);
@@ -397,11 +397,18 @@ function ForecastChart({ days }: { days?: DashboardSummary['forecastNext30Days']
 
     return {
       label: startMonth === endMonth ? `${part(startParts, 'day')}–${endDay} ${endMonth}` : `${startLabel}–${endDay} ${endMonth}`,
-      receivableCents: daysInWeek.reduce((total, day) => total + day.receivableCents, 0),
-      payableCents: daysInWeek.reduce((total, day) => total + day.payableCents, 0),
+      realizedReceivableCents: daysInWeek.reduce((total, day) => total + day.realizedReceivableCents, 0),
+      realizedPayableCents: daysInWeek.reduce((total, day) => total + day.realizedPayableCents, 0),
+      forecastReceivableCents: daysInWeek.reduce((total, day) => total + day.forecastReceivableCents, 0),
+      forecastPayableCents: daysInWeek.reduce((total, day) => total + day.forecastPayableCents, 0),
     };
   });
-  const maxAmount = Math.max(0, ...weeks.flatMap(week => [week.receivableCents, week.payableCents]));
+  const maxAmount = Math.max(0, ...weeks.flatMap(week => [
+    week.realizedReceivableCents,
+    week.realizedPayableCents,
+    week.forecastReceivableCents,
+    week.forecastPayableCents,
+  ]));
   const scale = maxAmount || 1;
   const currency = (cents: number) => (cents / 100).toLocaleString('pt-BR', {
     style: 'currency',
@@ -410,15 +417,15 @@ function ForecastChart({ days }: { days?: DashboardSummary['forecastNext30Days']
     maximumFractionDigits: 1,
   });
   const hasValues = maxAmount > 0;
-  const description = weeks.map(week => `${week.label}: a receber ${currency(week.receivableCents)}, a pagar ${currency(week.payableCents)}`).join('; ');
+  const description = weeks.map(week => `${week.label}: realizado, entradas ${currency(week.realizedReceivableCents)}, saídas ${currency(week.realizedPayableCents)}; previsto, entradas ${currency(week.forecastReceivableCents)}, saídas ${currency(week.forecastPayableCents)}`).join('; ');
 
   return <article className="panel forecast-panel">
     <div className="panel-heading">
-      <div><h3>Previsão de caixa</h3><p>Valores em aberto com vencimento nos próximos 30 dias</p></div>
-      <span className="period-button">30 dias</span>
+      <div><h3>Fluxo de caixa do mês</h3><p>Valores realizados e lançamentos futuros do mês vigente</p></div>
+      <span className="period-button">Este mês</span>
     </div>
-    {days === undefined ? <p className="forecast-empty">A série diária ainda não está disponível nesta versão da API.</p> : hasValues ? <>
-      <div className="forecast-chart" role="img" aria-label={`Previsão agrupada por semana. ${description}`}>
+    {days === undefined ? <p className="forecast-empty">O fluxo mensal ainda não está disponível nesta versão da API.</p> : hasValues ? <>
+      <div className="forecast-chart" role="img" aria-label={`Fluxo de caixa agrupado por semana. ${description}`}>
         <div className="forecast-y-axis" aria-hidden="true">
           <span>{currency(maxAmount)}</span>
           <span>{currency(Math.round(maxAmount / 2))}</span>
@@ -431,8 +438,10 @@ function ForecastChart({ days }: { days?: DashboardSummary['forecastNext30Days']
           <div className="forecast-columns">
             {weeks.map(week => <div className="forecast-week" key={week.label}>
               <div className="forecast-bars">
-                <span className="forecast-bar receive" style={{ height: week.receivableCents ? `${Math.max(week.receivableCents / scale * 100, 2)}%` : '0%' }} />
-                <span className="forecast-bar payable" style={{ height: week.payableCents ? `${Math.max(week.payableCents / scale * 100, 2)}%` : '0%' }} />
+                <span className="forecast-bar receive realized" style={{ height: week.realizedReceivableCents ? `${Math.max(week.realizedReceivableCents / scale * 100, 2)}%` : '0%' }} />
+                <span className="forecast-bar receive forecast" style={{ height: week.forecastReceivableCents ? `${Math.max(week.forecastReceivableCents / scale * 100, 2)}%` : '0%' }} />
+                <span className="forecast-bar payable realized" style={{ height: week.realizedPayableCents ? `${Math.max(week.realizedPayableCents / scale * 100, 2)}%` : '0%' }} />
+                <span className="forecast-bar payable forecast" style={{ height: week.forecastPayableCents ? `${Math.max(week.forecastPayableCents / scale * 100, 2)}%` : '0%' }} />
               </div>
               <span className="forecast-week-label">{week.label}</span>
             </div>)}
@@ -440,10 +449,12 @@ function ForecastChart({ days }: { days?: DashboardSummary['forecastNext30Days']
         </div>
       </div>
       <div className="forecast-legend" aria-hidden="true">
-        <span><i className="forecast-receivable-key" /> A Receber</span>
-        <span><i className="forecast-payable-key" /> A Pagar</span>
+        <span><i className="forecast-receivable-key realized" /> Entrada realizada</span>
+        <span><i className="forecast-receivable-key forecast" /> Entrada prevista</span>
+        <span><i className="forecast-payable-key realized" /> Saída realizada</span>
+        <span><i className="forecast-payable-key forecast" /> Saída prevista</span>
       </div>
-    </> : <p className="forecast-empty">Nenhum vencimento em aberto nos próximos 30 dias.</p>}
+    </> : <p className="forecast-empty">Nenhuma movimentação registrada para este mês.</p>}
   </article>;
 }
 
@@ -464,7 +475,7 @@ function Dashboard({ summary, setPage, period, setPeriod }: { summary: Dashboard
     <div className="dashboard-period"><div><strong>Filtrar dashboard</strong><small>Escolha o periodo para atualizar os indicadores.</small></div><select value={period.mode} onChange={(event) => setPeriod(dashboardPeriodFor(event.target.value as DashboardPeriod['mode']))}><option value="month">Este mes</option><option value="year">Este ano</option><option value="custom">Periodo personalizado</option></select>{period.mode === 'custom' && <><input type="date" aria-label="Data inicial" value={period.from} onChange={(event) => setPeriod({ ...period, from: event.target.value })} /><span>ate</span><input type="date" aria-label="Data final" value={period.to} onChange={(event) => setPeriod({ ...period, to: event.target.value })} /></>}</div>
     <div className="metric-grid">{cards.map(({ title, value, note, Icon, tone, filter }) => <article className="metric-card" key={title}><div className={`metric-icon ${tone}`}><Icon size={21} /></div><p>{title}</p><strong>{value}</strong><small>{note}</small>{filter && <button className="projection-link" type="button" onClick={() => showProjection(filter)}>Conferir no calendario <ChevronRight size={14} /></button>}</article>)}</div>
     <div id="dashboard-calendar"><DashboardCalendar filter={calendarFilter} onFilterChange={setCalendarFilter} /></div>
-    <section className="dashboard-grid"><ForecastChart days={summary.forecastNext30Days} />
+    <section className="dashboard-grid"><ForecastChart days={summary.cashFlowMonth} />
       <article className="panel shortcuts"><div className="panel-heading"><div><h3>Acesso rapido</h3><p>O que voce deseja fazer?</p></div></div>{[['Novo orcamento', 'Crie uma proposta para seu cliente.', FileText, 'quotes'], ['Nova despesa', 'Registre uma conta a pagar.', Receipt, 'finance'], ['Novo cliente', 'Cadastre um novo cliente.', Users, 'customers']].map(([label, description, Icon, target]) => <button className="shortcut" key={label as string} type="button" onClick={() => setPage(target as Page)}><span className="shortcut-icon"><Icon size={18} /></span><span><strong>{label as string}</strong><small>{description as string}</small></span><ChevronRight size={17} /></button>)}</article>
     </section>
     <section className="bottom-grid"><article className="notice-card"><div className="notice-icon"><CheckCircle2 size={22} /></div><div><strong>Comece pelo seu primeiro orcamento</strong><p>Cadastre clientes e transforme oportunidades em vendas.</p></div><button type="button" onClick={() => setPage('customers')}>Cadastrar cliente <ArrowRight size={16} /></button></article><article className="panel balance"><div><p>Saldo realizado</p><strong>{money(summary.realizedBalance)}</strong><small>Entradas menos saidas efetivadas</small></div><div className="balance-icon"><CircleDollarSign size={24} /></div></article></section>

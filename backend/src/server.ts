@@ -12,12 +12,15 @@ import { Quote, type QuoteDocument } from './models/Quote.js';
 import { Appointment } from './models/Appointment.js';
 import { parseAppointmentInput, parseDateRange } from './appointments/validation.js';
 import { buildForecastSeries, type ForecastAggregateRow } from './dashboard/forecast.js';
+import { buildMonthlyCashFlowSeries, type MonthlyCashFlowAggregateRow } from './dashboard/monthly-cash-flow.js';
 import { createInstallments } from './finance/installments.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
 import { CostCenter } from './models/CostCenter.js';
 import { requireAuth } from './middleware/auth.js';
+
+type TransactionTotalsRow = { _id: 'receivable' | 'payable'; total: number };
 
 const app = express(); const port = Number(process.env.PORT ?? 4000); const secret = process.env.JWT_SECRET ?? 'development-secret';
 app.use(cors()); app.use(express.json({ limit: '2mb' }));
@@ -39,6 +42,9 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
   const from = Number.isNaN(parsedFrom.getTime()) ? defaultFrom : parsedFrom;
   const to = Number.isNaN(parsedTo.getTime()) ? new Date(defaultTo.getTime() - 1) : parsedTo;
   const startOfToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+  const monthForecastStart = startOfToday > monthStart ? startOfToday : monthStart;
   const next30Days = new Date(startOfToday);
   next30Days.setUTCDate(next30Days.getUTCDate() + 29);
   next30Days.setUTCHours(23, 59, 59, 999);
@@ -49,6 +55,9 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
     billedTotals,
     transactionTotals,
     forecastRows,
+    monthRealizedRows,
+    monthForecastRows,
+    realizedPeriodRows,
   ] = await Promise.all([
     Quote.countDocuments({ ownerId, status: 'pending', issueDate: { $gte: from, $lte: to } }),
     Quote.aggregate([{ $match: { ownerId, status: 'pending', issueDate: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$finalCents' } } }]),
@@ -66,8 +75,37 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
         },
       },
     ]),
+    Transaction.aggregate<MonthlyCashFlowAggregateRow>([
+      { $match: { ownerId, status: 'paid', paidAt: { $gte: monthStart, $lte: monthEnd } } },
+      {
+        $group: {
+          _id: {
+            date: { $dateToString: { format: '%Y-%m-%d', date: '$paidAt', timezone: 'UTC' } },
+            type: '$type',
+          },
+          total: { $sum: '$amountCents' },
+        },
+      },
+    ]),
+    Transaction.aggregate<MonthlyCashFlowAggregateRow>([
+      { $match: { ownerId, status: 'open', dueDate: { $gte: monthForecastStart, $lte: monthEnd } } },
+      {
+        $group: {
+          _id: {
+            date: { $dateToString: { format: '%Y-%m-%d', date: '$dueDate', timezone: 'UTC' } },
+            type: '$type',
+          },
+          total: { $sum: '$amountCents' },
+        },
+      },
+    ]),
+    Transaction.aggregate<TransactionTotalsRow>([
+      { $match: { ownerId, status: 'paid', paidAt: { $gte: from, $lte: to } } },
+      { $group: { _id: '$type', total: { $sum: '$amountCents' } } },
+    ]),
   ]);
   const forecastNext30Days = buildForecastSeries(startOfToday, forecastRows);
+  const cashFlowMonth = buildMonthlyCashFlowSeries(now, monthRealizedRows, monthForecastRows);
   const forecastTotals = forecastNext30Days.reduce(
     (totals, day) => ({
       receivableCents: totals.receivableCents + day.receivableCents,
@@ -85,9 +123,13 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
     receivableNext30Days: forecastTotals.receivableCents / 100,
     payableNext30Days: forecastTotals.payableCents / 100,
     forecastNext30Days,
+    cashFlowMonth,
     overdue: 0,
     checks: 0,
-    realizedBalance: 0,
+    realizedBalance: (
+      (realizedPeriodRows.find(item => item._id === 'receivable')?.total ?? 0)
+      - (realizedPeriodRows.find(item => item._id === 'payable')?.total ?? 0)
+    ) / 100,
   });
 });
 app.get('/api/account-plans', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; let plans = await AccountPlan.find({ ownerId, active: true }).sort({ code: 1 }).lean(); if (!plans.length) { await AccountPlan.insertMany([{ ownerId, name: 'Vendas de móveis planejados', code: '1.01', nature: 'income' }, { ownerId, name: 'Outros serviços', code: '1.02', nature: 'income' }, { ownerId, name: 'Materiais e insumos', code: '2.01', nature: 'expense' }, { ownerId, name: 'Fretes e entregas', code: '2.02', nature: 'expense' }, { ownerId, name: 'Despesas administrativas', code: '2.03', nature: 'expense' }, { ownerId, name: 'Impostos e taxas', code: '2.04', nature: 'expense' }]); plans = await AccountPlan.find({ ownerId, active: true }).sort({ code: 1 }).lean(); } return res.json(plans); });

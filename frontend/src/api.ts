@@ -36,7 +36,8 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   return body as T;
 }
 export type DashboardForecastDay = { date: string; receivableCents: number; payableCents: number };
-export type DashboardSummary = { pendingQuotes: number; pendingQuotesCount: number; billedSales: number; receivable: number; payable: number; receivableNext30Days: number; payableNext30Days: number; forecastNext30Days?: DashboardForecastDay[]; overdue: number; checks: number; realizedBalance: number };
+export type DashboardCashFlowDay = { date: string; realizedReceivableCents: number; realizedPayableCents: number; forecastReceivableCents: number; forecastPayableCents: number };
+export type DashboardSummary = { pendingQuotes: number; pendingQuotesCount: number; billedSales: number; receivable: number; payable: number; receivableNext30Days: number; payableNext30Days: number; forecastNext30Days?: DashboardForecastDay[]; cashFlowMonth?: DashboardCashFlowDay[]; overdue: number; checks: number; realizedBalance: number };
 
 function isForecastDay(value: unknown): value is DashboardForecastDay {
   if (typeof value !== 'object' || value === null) return false;
@@ -50,6 +51,20 @@ function isForecastDay(value: unknown): value is DashboardForecastDay {
     && isAmount(day.payableCents);
 }
 
+function isCashFlowDay(value: unknown): value is DashboardCashFlowDay {
+  if (typeof value !== 'object' || value === null) return false;
+  const day = value as Record<string, unknown>;
+  const isAmount = (amount: unknown) => typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0;
+  if (typeof day.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day.date)) return false;
+  const parsedDate = new Date(`${day.date}T00:00:00.000Z`);
+  return !Number.isNaN(parsedDate.getTime())
+    && parsedDate.toISOString().slice(0, 10) === day.date
+    && isAmount(day.realizedReceivableCents)
+    && isAmount(day.realizedPayableCents)
+    && isAmount(day.forecastReceivableCents)
+    && isAmount(day.forecastPayableCents);
+}
+
 export function isDashboardSummary(value: unknown): value is DashboardSummary {
   if (typeof value !== 'object' || value === null) return false;
   const summary = value as Record<string, unknown>;
@@ -61,5 +76,12 @@ export function isDashboardSummary(value: unknown): value is DashboardSummary {
     && forecast.length === 30
     && forecast.every(isForecastDay)
   );
-  return hasValidMetrics && hasValidForecast;
+  const cashFlow = summary.cashFlowMonth;
+  const hasValidCashFlow = cashFlow === undefined || (
+    Array.isArray(cashFlow)
+    && cashFlow.length >= 28
+    && cashFlow.length <= 31
+    && cashFlow.every(isCashFlowDay)
+  );
+  return hasValidMetrics && hasValidForecast && hasValidCashFlow;
 }
