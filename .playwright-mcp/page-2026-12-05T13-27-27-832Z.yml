@@ -1,0 +1,21 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - img "Logo Coli Marcenaria" [ref=e5]
+    - paragraph [ref=e6]: GESTÃO SIMPLES
+    - heading [level=1] [ref=e7]:
+      - text: Seu trabalho,
+      - emphasis [ref=e8]: bem organizado.
+    - paragraph [ref=e9]: Orçamentos, vendas e financeiro em um só lugar para sua marcenaria.
+  - generic [ref=e10]:
+    - generic [ref=e11]: Coli Marcenaria
+    - heading "Bem-vindo de volta" [level=2] [ref=e13]
+    - paragraph [ref=e14]: Entre para acompanhar seu negócio.
+    - generic [ref=e15]:
+      - text: E-mail
+      - textbox "E-mail" [ref=e16]: lucas@colimarc.com.br
+    - generic [ref=e17]:
+      - text: Senha
+      - textbox "Senha" [ref=e18]: "123456"
+    - generic [ref=e24]: E-mail ou senha inválidos.
+    - button "Entrar" [ref=e19] [cursor=pointer]
+    - button "Primeiro acesso? Criar conta" [ref=e22] [cursor=pointer]
