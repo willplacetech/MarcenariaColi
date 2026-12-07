@@ -17,6 +17,8 @@ export interface TransactionDocument {
   contactName?: string;
   paymentMethod?: 'pix' | 'boleto' | 'transfer' | 'cash' | 'card' | 'other';
   recurrence?: 'none' | 'monthly' | 'yearly';
+  recurrenceCount?: number;
+  recurrenceIndex?: number;
   paidAt?: Date;
 }
 
@@ -28,6 +30,8 @@ const transactionSchema = new Schema<TransactionDocument>({
   dueDate: { type: Date, required: true },
   status: { type: String, enum: ['open', 'paid', 'cancelled'], default: 'open' },
   notes: String, accountId: String, costCenterId: String, contactName: String, paymentMethod: { type: String, enum: ['pix', 'boleto', 'transfer', 'cash', 'card', 'other'] }, recurrence: { type: String, enum: ['none', 'monthly', 'yearly'], default: 'none' },
+  recurrenceCount: { type: Number, min: 1, max: 120 },
+  recurrenceIndex: { type: Number, min: 1 },
   paidAt: Date,
 }, { timestamps: true });
 

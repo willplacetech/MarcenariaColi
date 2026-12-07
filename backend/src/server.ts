@@ -13,7 +13,7 @@ import { Appointment } from './models/Appointment.js';
 import { parseAppointmentInput, parseDateRange } from './appointments/validation.js';
 import { buildForecastSeries, type ForecastAggregateRow } from './dashboard/forecast.js';
 import { buildMonthlyCashFlowSeries, type MonthlyCashFlowAggregateRow } from './dashboard/monthly-cash-flow.js';
-import { createInstallments } from './finance/installments.js';
+import { createInstallments, createRecurringInstallments } from './finance/installments.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
@@ -137,7 +137,39 @@ app.post('/api/account-plans', requireAuth, async (req, res) => { try { const ow
 app.get('/api/cost-centers', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; let centers = await CostCenter.find({ ownerId, active: true }).sort({ code: 1 }).lean(); if (!centers.length) { await CostCenter.insertMany([{ ownerId, name: 'Produção', code: '100' }, { ownerId, name: 'Instalação', code: '200' }, { ownerId, name: 'Administrativo', code: '300' }, { ownerId, name: 'Comercial', code: '400' }]); centers = await CostCenter.find({ ownerId, active: true }).sort({ code: 1 }).lean(); } return res.json(centers); });
 app.post('/api/cost-centers', requireAuth, async (req, res) => { try { const ownerId = (req as any).userId as string; const { name, code } = req.body as Record<string, string>; if (!name?.trim() || !code?.trim()) return res.status(400).json({ message: 'Nome e código são obrigatórios.' }); return res.status(201).json(await CostCenter.create({ ownerId, name: name.trim(), code: code.trim() })); } catch { return res.status(400).json({ message: 'Não foi possível cadastrar o centro de custo.' }); } });
 app.get('/api/transactions', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; const filter: Record<string, unknown> = { ownerId }; if (['receivable', 'payable'].includes(String(req.query.type))) filter.type = req.query.type; if (['open', 'paid', 'cancelled'].includes(String(req.query.status))) filter.status = req.query.status; const dateRange = parseDateRange(req.query.from, req.query.to); if (!dateRange) return res.status(400).json({ message: 'Informe um período de datas válido.' }); if (dateRange.from || dateRange.to) filter.dueDate = { ...(dateRange.from ? { $gte: dateRange.from } : {}), ...(dateRange.to ? { $lte: dateRange.to } : {}) }; return res.json(await Transaction.find(filter).sort({ dueDate: 1, createdAt: -1 }).lean()); });
-app.post('/api/transactions', requireAuth, async (req, res) => { try { const ownerId = (req as any).userId as string; const { type, description, amountCents, dueDate, notes, accountId, costCenterId, contactName, customerId, paymentMethod, recurrence } = req.body as Record<string, unknown>; if (!['receivable', 'payable'].includes(String(type)) || !String(description ?? '').trim() || Number(amountCents) <= 0 || !dueDate) return res.status(400).json({ message: 'Tipo, descrição, valor e vencimento são obrigatórios.' }); return res.status(201).json(await Transaction.create({ ownerId, type, description: String(description).trim(), amountCents: Number(amountCents), dueDate: new Date(String(dueDate)), notes, accountId, costCenterId, contactName, customerId, paymentMethod, recurrence })); } catch { return res.status(400).json({ message: 'Não foi possível cadastrar o lançamento.' }); } });
+app.post('/api/transactions', requireAuth, async (req, res) => { try {
+  const ownerId = (req as any).userId as string;
+  const { type, description, amountCents, dueDate, notes, accountId, costCenterId, contactName, customerId, paymentMethod, recurrence, recurrenceCount } = req.body as Record<string, unknown>;
+  if (!['receivable', 'payable'].includes(String(type)) || !String(description ?? '').trim() || Number(amountCents) <= 0 || !dueDate) return res.status(400).json({ message: 'Tipo, descrição, valor e vencimento são obrigatórios.' });
+
+  const normalizedRecurrence = recurrence === 'monthly' || recurrence === 'yearly' ? recurrence : 'none';
+  if (normalizedRecurrence === 'none') {
+    return res.status(201).json(await Transaction.create({ ownerId, type, description: String(description).trim(), amountCents: Number(amountCents), dueDate: new Date(String(dueDate)), notes, accountId, costCenterId, contactName, customerId, paymentMethod, recurrence: normalizedRecurrence }));
+  }
+
+  const count = Math.max(1, Math.min(120, Number(recurrenceCount) || 1));
+  const recurring = createRecurringInstallments(Number(amountCents), count, new Date(String(dueDate)), normalizedRecurrence);
+  const transactions = await Transaction.insertMany(recurring.map((item, index) => ({
+    ownerId,
+    type,
+    description: count > 1 ? `${String(description).trim()} (${index + 1}/${count})` : String(description).trim(),
+    amountCents: item.amountCents,
+    dueDate: item.dueDate,
+    notes,
+    accountId,
+    costCenterId,
+    contactName,
+    customerId,
+    paymentMethod,
+    recurrence: normalizedRecurrence,
+    recurrenceCount: count,
+    recurrenceIndex: index + 1,
+  })));
+  return res.status(201).json(transactions);
+} catch (error) {
+  if (error instanceof RangeError) return res.status(400).json({ message: error.message });
+  return res.status(400).json({ message: 'Não foi possível cadastrar o lançamento.' });
+} });
 app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; const paymentMethod = String(req.body?.paymentMethod ?? 'other'); const transaction = await Transaction.findOneAndUpdate({ _id: req.params.id, ownerId, status: 'open' }, { $set: { status: 'paid', paidAt: new Date(), paymentMethod } }, { new: true }); return transaction ? res.json(transaction) : res.status(404).json({ message: 'Lançamento não encontrado ou já baixado.' }); });
 app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
@@ -182,6 +214,30 @@ app.delete('/api/appointments/:id', requireAuth, async (req, res) => { const own
 app.get('/api/quotes', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; return res.json(await Quote.find({ ownerId }).sort({ number: -1 }).lean()); });
 app.post('/api/quotes', requireAuth, async (req, res) => { try { const ownerId = (req as any).userId as string; const last = await Quote.findOne({ ownerId }).sort({ number: -1 }).select('number').lean(); const body = req.body as Partial<QuoteDocument>; if (!body.customerId || !body.customerName || !body.items?.length) return res.status(400).json({ message: 'Cliente e pelo menos um item são obrigatórios.' }); return res.status(201).json(await Quote.create({ ...body, ownerId, number: (last?.number ?? 0) + 1 })); } catch { return res.status(400).json({ message: 'Não foi possível salvar o orçamento.' }); } });
 app.put('/api/quotes/:id', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; const quote = await Quote.findOneAndUpdate({ _id: req.params.id, ownerId, status: { $in: ['draft', 'pending'] } }, { $set: req.body }, { new: true, runValidators: true }); return quote ? res.json(quote) : res.status(404).json({ message: 'Orçamento não encontrado ou não pode mais ser editado.' }); });
+app.get('/api/quotes/follow-ups', requireAuth, async (req, res) => {
+  const ownerId = (req as any).userId as string;
+  const quotes = await Quote.find({ ownerId, status: 'pending', sentAt: { $exists: true, $ne: null } })
+    .select('_id number customerId customerName finalCents sentAt')
+    .sort({ sentAt: 1 })
+    .lean();
+  const customers = await Customer.find({ ownerId, _id: { $in: quotes.map(quote => quote.customerId) } })
+    .select('_id phone whatsapp')
+    .lean();
+  const contacts = new Map(customers.map(customer => [String(customer._id), customer]));
+  return res.json(quotes.map(quote => {
+    const customer = contacts.get(quote.customerId);
+    return { ...quote, phone: customer?.phone, whatsapp: customer?.whatsapp };
+  }));
+});
+app.post('/api/quotes/:id/sent', requireAuth, async (req, res) => {
+  const ownerId = (req as any).userId as string;
+  const quote = await Quote.findOneAndUpdate(
+    { _id: req.params.id, ownerId, status: { $in: ['draft', 'pending'] } },
+    { $set: { sentAt: new Date(), status: 'pending' } },
+    { new: true, runValidators: true },
+  );
+  return quote ? res.json(quote) : res.status(404).json({ message: 'Orçamento não encontrado ou não pode mais ser enviado.' });
+});
 app.post('/api/quotes/:id/approve', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; const quote = await Quote.findOne({ _id: req.params.id, ownerId }); if (!quote) return res.status(404).json({ message: 'Orçamento não encontrado.' }); if (quote.status === 'approved') return res.json(await Sale.findOne({ quoteId: quote.id }).lean()); if (!['draft', 'pending'].includes(quote.status)) return res.status(409).json({ message: 'Este orçamento não pode ser aprovado.' }); const existingSale = await Sale.findOne({ quoteId: quote.id }); if (existingSale) { await Quote.updateOne({ _id: quote.id }, { $set: { status: 'approved' } }); return res.json(existingSale.toObject()); } const sale = await Sale.create({ ownerId, quoteId: quote.id, quoteNumber: quote.number, customerId: quote.customerId, customerName: quote.customerName, items: quote.items, totalCents: quote.finalCents, paymentTerms: quote.paymentTerms, status: 'pending_billing' }); await Quote.updateOne({ _id: quote.id }, { $set: { status: 'approved' } }); return res.status(201).json(sale); });
 app.get('/api/sales', requireAuth, async (req, res) => { const ownerId = (req as any).userId as string; return res.json(await Sale.find({ ownerId }).sort({ createdAt: -1 }).lean()); });
 app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {

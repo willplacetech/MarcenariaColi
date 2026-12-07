@@ -32,3 +32,48 @@ export function createInstallments(amountCents: number, count: number, firstDueD
     };
   });
 }
+
+export function createRecurringInstallments(
+  amountCents: number,
+  count: number,
+  firstDueDate: Date,
+  recurrence: 'monthly' | 'yearly',
+): Installment[] {
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+    throw new RangeError('O valor recorrente deve ser um inteiro positivo em centavos.');
+  }
+  if (count < 1 || count > 120) {
+    throw new RangeError('A quantidade de lançamentos recorrentes deve estar entre 1 e 120.');
+  }
+  if (Number.isNaN(firstDueDate.getTime())) {
+    throw new RangeError('A data da primeira parcela é inválida.');
+  }
+
+  const installments = Array.from({ length: count }, (_, index) => {
+    if (recurrence === 'monthly') {
+      const monthly = createInstallments(amountCents, 1, firstDueDate)[0];
+      const firstYear = firstDueDate.getUTCFullYear();
+      const firstMonth = firstDueDate.getUTCMonth();
+      const firstDay = firstDueDate.getUTCDate();
+      const targetMonth = firstMonth + index;
+      const targetYear = firstYear + Math.floor(targetMonth / 12);
+      const normalizedMonth = targetMonth % 12;
+      const lastDay = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+      return {
+        amountCents: monthly.amountCents,
+        dueDate: new Date(Date.UTC(targetYear, normalizedMonth, Math.min(firstDay, lastDay))),
+      };
+    }
+
+    const year = firstDueDate.getUTCFullYear() + index;
+    const month = firstDueDate.getUTCMonth();
+    const day = firstDueDate.getUTCDate();
+    const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    return {
+      amountCents,
+      dueDate: new Date(Date.UTC(year, month, Math.min(day, lastDay))),
+    };
+  });
+
+  return installments;
+}
