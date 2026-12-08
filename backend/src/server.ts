@@ -673,7 +673,7 @@ app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => {
         .status(404)
         .json({ message: 'Lançamento não encontrado ou já baixado.' });
 });
-app.post('/api/transactions/read-boleto', requireAuth, parseBoletoUpload, async (req, res) => {
+app.post('/api/transactions/read-boleto', parseBoletoUpload, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const settings = await CompanySettings.findOne({ ownerId })
     .select('openAiApiKeyEncrypted geminiApiKeyEncrypted aiProvider')
