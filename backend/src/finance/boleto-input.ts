@@ -12,6 +12,14 @@ type BoletoInputContent =
   | { type: 'input_image'; image_url: string; detail: 'original' }
   | { type: 'input_file'; filename: 'boleto.pdf'; file_data: string; detail: 'high' };
 
+type GeminiBoletoResponse = {
+  candidates?: {
+    content?: { parts?: { text?: string }[] };
+    finishReason?: string;
+  }[];
+  promptFeedback?: { blockReason?: string };
+};
+
 export function parseBoletoFileData(fileDataUrl: unknown): BoletoFileData {
   if (typeof fileDataUrl !== 'string') {
     throw new RangeError('Envie uma foto, imagem ou PDF válido do boleto.');
@@ -67,4 +75,35 @@ export function createGeminiBoletoRequest(fileDataUrl: unknown) {
       },
     },
   };
+}
+
+export function parseGeminiBoletoResponse(payload: unknown): unknown {
+  if (typeof payload !== 'object' || payload === null) {
+    throw new Error('O Gemini retornou uma resposta inválida.');
+  }
+
+  const response = payload as GeminiBoletoResponse;
+  const candidate = response.candidates?.[0];
+  const output = candidate?.content?.parts?.find((part) => part.text)?.text;
+  if (!output) {
+    const reason =
+      response.promptFeedback?.blockReason ??
+      (candidate?.finishReason && candidate.finishReason !== 'STOP'
+        ? candidate.finishReason
+        : undefined);
+    throw new Error(
+      reason
+        ? `O Gemini não conseguiu interpretar o boleto (${reason}). Tente outra foto ou PDF mais nítido.`
+        : 'O Gemini não retornou dados do boleto. Tente outra foto ou PDF mais nítido.',
+    );
+  }
+
+  try {
+    return JSON.parse(output) as unknown;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error('O Gemini retornou dados em formato inválido. Tente novamente.');
+    }
+    throw error;
+  }
 }

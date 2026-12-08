@@ -30,6 +30,7 @@ import {
 import {
   createBoletoInputContent,
   createGeminiBoletoRequest,
+  parseGeminiBoletoResponse,
 } from './finance/boleto-input.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
@@ -570,7 +571,7 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
   try {
     if (provider === 'gemini') {
       const response = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
         {
           method: 'POST',
           headers: {
@@ -581,16 +582,13 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
         },
       );
       const payload = await response.json() as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[];
         error?: { message?: string };
       };
       if (!response.ok)
         return res.status(502).json({
           message: payload.error?.message ?? 'O Gemini não conseguiu interpretar o boleto.',
         });
-      const output = payload.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
-      if (!output) throw new Error('Gemini returned no structured text.');
-      return res.json(JSON.parse(output));
+      return res.json(parseGeminiBoletoResponse(payload));
     }
 
     if (!boletoInputContent)
@@ -649,7 +647,9 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
       .status(502)
       .json({
         message:
-          'Não foi possível interpretar o boleto. Verifique o arquivo e tente novamente.',
+          error instanceof Error
+            ? error.message
+            : 'Não foi possível interpretar o boleto. Verifique o arquivo e tente novamente.',
       });
   }
 });

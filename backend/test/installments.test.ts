@@ -8,6 +8,7 @@ import {
 import {
   createBoletoInputContent,
   createGeminiBoletoRequest,
+  parseGeminiBoletoResponse,
 } from '../src/finance/boleto-input.js';
 
 test('divides saldo in exact cents and starts each installment on the same day', () => {
@@ -69,6 +70,30 @@ test('builds Gemini multimodal requests for images and PDFs', () => {
   assert.deepEqual(pdf.contents[0].parts[1], {
     inlineData: { mimeType: 'application/pdf', data: 'JVBERg==' },
   });
+});
+
+test('parses Gemini boleto data and surfaces blocked or malformed responses', () => {
+  const boleto = {
+    description: 'Fornecedor',
+    amount: 125.5,
+    dueDate: '2026-10-10',
+    digitableLine: '123',
+    confidence: 0.9,
+  };
+  assert.deepEqual(
+    parseGeminiBoletoResponse({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(boleto) }] } }],
+    }),
+    boleto,
+  );
+  assert.throws(
+    () => parseGeminiBoletoResponse({ promptFeedback: { blockReason: 'SAFETY' } }),
+    /SAFETY/,
+  );
+  assert.throws(
+    () => parseGeminiBoletoResponse({ candidates: [{ content: { parts: [{ text: '{' }] } }] }),
+    /formato inválido/,
+  );
 });
 
 test('retains the OpenAI PDF content format and rejects unsupported boleto data', () => {
