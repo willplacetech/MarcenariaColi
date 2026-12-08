@@ -38,6 +38,7 @@ import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
 import { CostCenter } from './models/CostCenter.js';
 import { requireAuth } from './middleware/auth.js';
+import { resolveOwnerId } from './utils/owner.js';
 
 type TransactionTotalsRow = { _id: 'receivable' | 'payable'; total: number };
 
@@ -149,7 +150,7 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const now = new Date();
   const defaultFrom = new Date(now.getFullYear(), now.getMonth(), 1);
   const defaultTo = new Date(now.getFullYear(), now.getMonth() + 1, 1);
@@ -337,7 +338,7 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
   });
 });
 app.get('/api/account-plans', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   let plans = await AccountPlan.find({ ownerId, active: true })
     .sort({ code: 1 })
     .lean();
@@ -363,7 +364,7 @@ app.get('/api/account-plans', requireAuth, async (req, res) => {
 });
 app.post('/api/account-plans', requireAuth, async (req, res, next) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const { name, code, nature } = req.body as Record<string, unknown>;
     if (
       typeof name !== 'string' || !name.trim() ||
@@ -383,7 +384,7 @@ app.post('/api/account-plans', requireAuth, async (req, res, next) => {
   }
 });
 app.put('/api/account-plans/:id', requireAuth, async (req, res, next) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const { name, code, nature } = req.body as Record<string, unknown>;
   if (
     typeof name !== 'string' || !name.trim() ||
@@ -410,7 +411,7 @@ app.put('/api/account-plans/:id', requireAuth, async (req, res, next) => {
   }
 });
 app.delete('/api/account-plans/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const plan = await AccountPlan.findOne({ _id: req.params.id, ownerId, active: true }).select('_id').lean();
   if (!plan) return res.status(404).json({ message: 'Plano de contas não encontrado.' });
   if (await Transaction.exists({ ownerId, accountId: String(plan._id) }))
@@ -420,7 +421,7 @@ app.delete('/api/account-plans/:id', requireAuth, async (req, res) => {
   return res.status(204).send();
 });
 app.get('/api/cost-centers', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   let centers = await CostCenter.find({ ownerId, active: true })
     .sort({ code: 1 })
     .lean();
@@ -444,7 +445,7 @@ app.get('/api/cost-centers', requireAuth, async (req, res) => {
 });
 app.post('/api/cost-centers', requireAuth, async (req, res, next) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const { name, code } = req.body as Record<string, unknown>;
     if (typeof name !== 'string' || !name.trim() || typeof code !== 'string' || !code.trim())
       return res
@@ -460,7 +461,7 @@ app.post('/api/cost-centers', requireAuth, async (req, res, next) => {
   }
 });
 app.put('/api/cost-centers/:id', requireAuth, async (req, res, next) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const { name, code } = req.body as Record<string, unknown>;
   if (typeof name !== 'string' || !name.trim() || typeof code !== 'string' || !code.trim())
     return res.status(400).json({ message: 'Nome e código são obrigatórios.' });
@@ -483,7 +484,7 @@ app.put('/api/cost-centers/:id', requireAuth, async (req, res, next) => {
   }
 });
 app.delete('/api/cost-centers/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const center = await CostCenter.findOne({ _id: req.params.id, ownerId, active: true }).select('_id').lean();
   if (!center) return res.status(404).json({ message: 'Centro de custo não encontrado.' });
   if (await Transaction.exists({ ownerId, costCenterId: String(center._id) }))
@@ -493,7 +494,7 @@ app.delete('/api/cost-centers/:id', requireAuth, async (req, res) => {
   return res.status(204).send();
 });
 app.get('/api/transactions', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const filter: Record<string, unknown> = { ownerId };
   if (['receivable', 'payable'].includes(String(req.query.type)))
     filter.type = req.query.type;
@@ -514,7 +515,7 @@ app.get('/api/transactions', requireAuth, async (req, res) => {
   );
 });
 app.put('/api/transactions/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const input = parseTransactionUpdateInput(req.body);
   if (!input)
     return res.status(400).json({ message: 'Informe tipo, descrição, valor e vencimento válidos.' });
@@ -555,7 +556,7 @@ app.put('/api/transactions/:id', requireAuth, async (req, res) => {
     : res.status(409).json({ message: 'O lançamento não está mais disponível para edição.' });
 });
 app.delete('/api/transactions/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const transaction = await Transaction.findOne({ _id: req.params.id, ownerId }).select('_id status').lean();
   if (!transaction) return res.status(404).json({ message: 'Lançamento não encontrado.' });
   if (transaction.status !== 'open')
@@ -567,7 +568,7 @@ app.delete('/api/transactions/:id', requireAuth, async (req, res) => {
 });
 app.post('/api/transactions', requireAuth, async (req, res) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const {
       type,
       description,
@@ -667,7 +668,7 @@ app.post('/api/transactions', requireAuth, async (req, res) => {
   }
 });
 app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const paymentMethod = String(req.body?.paymentMethod ?? 'other');
   const transaction = await Transaction.findOneAndUpdate(
     { _id: req.params.id, ownerId, status: 'open' },
@@ -776,7 +777,7 @@ app.post('/api/integrations/mimo/boleto', async (req, res) => {
         message: 'Informe descrição, valor e vencimento (AAAA-MM-DD) válidos.',
       });
     const transaction = await Transaction.create({
-      ownerId: String(owner._id),
+      ownerId: await resolveOwnerId(String(owner._id)),
       type: 'payable',
       description,
       amountCents,
@@ -797,6 +798,267 @@ app.post('/api/integrations/mimo/boleto', async (req, res) => {
     return res
       .status(400)
       .json({ message: 'Não foi possível cadastrar o lançamento.' });
+  }
+});
+// TEMPORÁRIO — endpoint de migração de base única (08/12/2026).
+// Unifica os dados de dois usuários: move todos os documentos do usuário
+// secundário para o dono principal, aponta o secundário para a base do
+// principal (sharedOwnerId) e faz backup antes de qualquer escrita.
+// Deve ser REMOVIDO do código após a migração ser confirmada.
+// Não usa JWT: a guarda é o header x-migration-key, comparado com a
+// variável MIMO_API_KEY (a mesma chave da integração com a Mimo).
+app.post('/api/integrations/mimo/migrate-unify', async (req, res) => {
+  if (!process.env.MIMO_API_KEY?.trim())
+    return res
+      .status(503)
+      .json({ message: 'Integração com a Mimo não configurada.' });
+  if (!isValidMimoApiKey(req.headers['x-migration-key']))
+    return res
+      .status(401)
+      .json({ message: 'Chave de migração inválida.' });
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const principalEmail = String(body.principalEmail ?? '')
+      .toLowerCase()
+      .trim();
+    const secondaryEmail = String(body.secondaryEmail ?? '')
+      .toLowerCase()
+      .trim();
+    if (!principalEmail || !secondaryEmail)
+      return res
+        .status(400)
+        .json({ message: 'Informe principalEmail e secondaryEmail.' });
+    if (principalEmail === secondaryEmail)
+      return res
+        .status(400)
+        .json({ message: 'Os e-mails precisam ser diferentes.' });
+    const principal = await User.findOne({ email: principalEmail });
+    if (!principal)
+      return res.status(404).json({
+        message: `Conta não encontrada para o e-mail ${principalEmail}.`,
+      });
+    const secondary = await User.findOne({ email: secondaryEmail });
+    if (!secondary)
+      return res.status(404).json({
+        message: `Conta não encontrada para o e-mail ${secondaryEmail}.`,
+      });
+    const principalId = String(principal._id);
+    const secondaryId = String(secondary._id);
+
+    const db = mongoose.connection.db;
+    if (!db)
+      return res
+        .status(500)
+        .json({ message: 'Banco de dados indisponível.' });
+    const backupCollection = db.collection('migration_backup_20261208');
+
+    type ScopedModel = { name: string; model: mongoose.Model<any> };
+    const scoped: ScopedModel[] = [
+      { name: 'Transaction', model: Transaction },
+      { name: 'Appointment', model: Appointment },
+      { name: 'Customer', model: Customer },
+      { name: 'Quote', model: Quote },
+      { name: 'Sale', model: Sale },
+      { name: 'AccountPlan', model: AccountPlan },
+      { name: 'CostCenter', model: CostCenter },
+      { name: 'CompanySettings', model: CompanySettings },
+    ];
+    const warning =
+      'Endpoint TEMPORÁRIO de migração (08/12/2026). Remova-o do código após confirmar a unificação.';
+
+    // Idempotência: se já existe backup desses dois usuários, o secundário
+    // já não tem nenhum documento e o sharedOwnerId dele já aponta para o
+    // principal, a migração já foi feita — não reescreve nada.
+    const alreadyBackedUp = await backupCollection.countDocuments({
+      ownerId: { $in: [principalId, secondaryId] },
+    });
+    const secondaryRemaining = (
+      await Promise.all(
+        scoped.map(({ model }) =>
+          model.countDocuments({ ownerId: secondaryId })
+        )
+      )
+    ).reduce((total, count) => total + count, 0);
+    if (
+      alreadyBackedUp > 0 &&
+      secondaryRemaining === 0 &&
+      secondary.sharedOwnerId?.trim() === principalId
+    ) {
+      const summary: Record<
+        string,
+        { backedUp: number; principal: number; secondary: number }
+      > = {};
+      for (const { name, model } of scoped) {
+        const [backedUp, principalCount, secondaryCount] = await Promise.all([
+          backupCollection.countDocuments({
+            collection: name,
+            ownerId: { $in: [principalId, secondaryId] },
+          }),
+          model.countDocuments({ ownerId: principalId }),
+          model.countDocuments({ ownerId: secondaryId }),
+        ]);
+        summary[name] = {
+          backedUp,
+          principal: principalCount,
+          secondary: secondaryCount,
+        };
+      }
+      return res.json({
+        alreadyDone: true,
+        principal: { email: principalEmail, userId: principalId },
+        secondary: { email: secondaryEmail, userId: secondaryId },
+        collections: summary,
+        warning,
+      });
+    }
+
+    type CollectionReport = {
+      backedUp: number;
+      moved: number;
+      deleted: number;
+    };
+    const report: Record<string, CollectionReport> = {};
+    for (const { name } of scoped) {
+      report[name] = { backedUp: 0, moved: 0, deleted: 0 };
+    }
+
+    // 1. BACKUP: cópia completa dos documentos dos dois usuários, antes
+    // de qualquer escrita ou exclusão.
+    const backedUpAt = new Date();
+    for (const { name, model } of scoped) {
+      const docs = await model
+        .find({ ownerId: { $in: [principalId, secondaryId] } })
+        .lean();
+      if (docs.length > 0) {
+        await backupCollection.insertMany(
+          docs.map((doc) => ({
+            collection: name,
+            ownerId: String(
+              (doc as { ownerId?: unknown }).ownerId ?? ''
+            ),
+            doc,
+            backedUpAt,
+          }))
+        );
+      }
+      report[name].backedUp = docs.length;
+    }
+
+    // 2. DEDUPLICAÇÃO (antes de mover o que é do secundário).
+    // AccountPlan e CostCenter: índice único { ownerId, code }. Se o
+    // principal já tem o mesmo code, apaga o do secundário (fica o do
+    // principal). Os demais serão movidos no passo 3.
+    for (const { name, model } of [
+      { name: 'AccountPlan', model: AccountPlan as mongoose.Model<any> },
+      { name: 'CostCenter', model: CostCenter as mongoose.Model<any> },
+    ]) {
+      const principalCodeDocs = (await model
+        .find({ ownerId: principalId })
+        .select('code')
+        .lean()) as unknown as { code: string }[];
+      const principalCodes = new Set(
+        principalCodeDocs.map((item) => item.code)
+      );
+      const duplicates = await model
+        .find({
+          ownerId: secondaryId,
+          code: { $in: [...principalCodes] },
+        })
+        .select('_id')
+        .lean();
+      if (duplicates.length > 0) {
+        await model.deleteMany({
+          _id: {
+            $in: duplicates.map(
+              (item: { _id: unknown }) => item._id
+            ),
+          },
+        });
+        report[name].deleted += duplicates.length;
+      }
+    }
+
+    // Quote: índice único { ownerId, number }. Orçamento do secundário
+    // com número já usado pelo principal é renumerado para
+    // (maior number do principal + 1), e a Sale ligada a ele acompanha o
+    // novo número em quoteNumber.
+    const principalNumbers = new Set(
+      (
+        await Quote.find({ ownerId: principalId })
+          .select('number')
+          .lean()
+      ).map((quote) => quote.number)
+    );
+    let maxNumber =
+      principalNumbers.size > 0 ? Math.max(...principalNumbers) : 0;
+    const renumberedQuotes: {
+      quoteId: string;
+      oldNumber: number;
+      newNumber: number;
+    }[] = [];
+    const secondaryQuotes = await Quote.find({ ownerId: secondaryId })
+      .select('_id number')
+      .lean();
+    for (const quote of secondaryQuotes) {
+      if (!principalNumbers.has(quote.number)) continue;
+      maxNumber += 1;
+      const newNumber = maxNumber;
+      await Quote.updateOne(
+        { _id: quote._id },
+        { $set: { number: newNumber } }
+      );
+      await Sale.updateMany(
+        { quoteId: String(quote._id) },
+        { $set: { quoteNumber: newNumber } }
+      );
+      principalNumbers.add(newNumber);
+      renumberedQuotes.push({
+        quoteId: String(quote._id),
+        oldNumber: quote.number,
+        newNumber,
+      });
+    }
+
+    // CompanySettings: ownerId único. Mantém o documento do principal e
+    // apaga o do secundário, sem mesclar campos.
+    const secondarySettings = await CompanySettings.findOne({
+      ownerId: secondaryId,
+    })
+      .select('_id')
+      .lean();
+    if (secondarySettings) {
+      await CompanySettings.deleteOne({ _id: secondarySettings._id });
+      report.CompanySettings.deleted += 1;
+    }
+
+    // 3. MOVER: tudo o que sobrou do secundário passa para o principal.
+    for (const { name, model } of scoped) {
+      const result = await model.updateMany(
+        { ownerId: secondaryId },
+        { $set: { ownerId: principalId } }
+      );
+      report[name].moved = result.modifiedCount;
+    }
+
+    // 4. Apontar o secundário para a base do principal. O sharedOwnerId
+    // do principal não é alterado.
+    secondary.sharedOwnerId = principalId;
+    await secondary.save();
+
+    return res.json({
+      alreadyDone: false,
+      principal: { email: principalEmail, userId: principalId },
+      secondary: { email: secondaryEmail, userId: secondaryId },
+      collections: report,
+      renumberedQuotes,
+      warning,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Erro ao executar a migração.';
+    return res.status(500).json({ message });
   }
 });
 app.get('/api/companies/cnpj/:cnpj', requireAuth, async (req, res) => {
@@ -851,7 +1113,7 @@ app.get('/api/companies/cnpj/:cnpj', requireAuth, async (req, res) => {
   }
 });
 app.get('/api/customers', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const search = String(req.query.search ?? '').trim();
   const filter = search
     ? {
@@ -866,7 +1128,7 @@ app.get('/api/customers', requireAuth, async (req, res) => {
   return res.json(await Customer.find(filter).sort({ createdAt: -1 }).lean());
 });
 app.get('/api/customers/:id/history', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const customerId = req.params.id;
   const customer = await Customer.findOne({ _id: customerId, ownerId })
     .select('_id name')
@@ -887,7 +1149,7 @@ app.get('/api/customers/:id/history', requireAuth, async (req, res) => {
 });
 app.post('/api/customers', requireAuth, async (req, res) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const { name } = req.body as { name?: string };
     if (!name?.trim())
       return res.status(400).json({ message: 'Informe o nome do cliente.' });
@@ -901,7 +1163,7 @@ app.post('/api/customers', requireAuth, async (req, res) => {
   }
 });
 app.put('/api/customers/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const customer = await Customer.findOneAndUpdate(
     { _id: req.params.id, ownerId },
     { $set: req.body },
@@ -912,7 +1174,7 @@ app.put('/api/customers/:id', requireAuth, async (req, res) => {
     : res.status(404).json({ message: 'Cliente não encontrado.' });
 });
 app.delete('/api/customers/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const customer = await Customer.findOne({ _id: req.params.id, ownerId }).select('_id name').lean();
   if (!customer) return res.status(404).json({ message: 'Cliente não encontrado.' });
   const customerId = String(customer._id);
@@ -930,7 +1192,7 @@ app.delete('/api/customers/:id', requireAuth, async (req, res) => {
     : res.status(404).json({ message: 'Cliente não encontrado.' });
 });
 app.get('/api/settings/company', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const settings = await CompanySettings.findOneAndUpdate(
     { ownerId },
     {
@@ -949,7 +1211,7 @@ app.get('/api/settings/company', requireAuth, async (req, res) => {
   return res.json(settings.toObject());
 });
 app.put('/api/settings/company', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   return res.json(
     await CompanySettings.findOneAndUpdate(
       { ownerId },
@@ -959,7 +1221,7 @@ app.put('/api/settings/company', requireAuth, async (req, res) => {
   );
 });
 app.get('/api/settings/ai', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const settings = await CompanySettings.findOne({ ownerId })
     .select('openAiApiKeyEncrypted geminiApiKeyEncrypted aiProvider')
     .lean();
@@ -981,7 +1243,7 @@ app.get('/api/settings/ai', requireAuth, async (req, res) => {
   });
 });
 app.put('/api/settings/ai', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const legacyRequest = req.body?.provider === undefined;
   const apiKey = String(req.body?.apiKey ?? '').trim();
   const provider = req.body?.provider ?? 'openai';
@@ -1028,7 +1290,7 @@ app.put('/api/settings/ai', requireAuth, async (req, res) => {
   });
 });
 app.get('/api/appointments', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const filter: Record<string, unknown> = { ownerId };
   const dateRange = parseDateRange(req.query.from, req.query.to);
   if (!dateRange)
@@ -1045,7 +1307,7 @@ app.get('/api/appointments', requireAuth, async (req, res) => {
   );
 });
 app.post('/api/appointments', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const input = parseAppointmentInput(req.body);
   if (!input)
     return res
@@ -1070,7 +1332,7 @@ app.post('/api/appointments', requireAuth, async (req, res) => {
     );
 });
 app.put('/api/appointments/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const input = parseAppointmentInput(req.body);
   if (!input)
     return res
@@ -1094,19 +1356,19 @@ app.put('/api/appointments/:id', requireAuth, async (req, res) => {
     : res.status(404).json({ message: 'Agendamento não encontrado.' });
 });
 app.delete('/api/appointments/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const result = await Appointment.deleteOne({ _id: req.params.id, ownerId });
   return result.deletedCount
     ? res.status(204).send()
     : res.status(404).json({ message: 'Agendamento não encontrado.' });
 });
 app.get('/api/quotes', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   return res.json(await Quote.find({ ownerId }).sort({ number: -1 }).lean());
 });
 app.post('/api/quotes', requireAuth, async (req, res) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const last = await Quote.findOne({ ownerId })
       .sort({ number: -1 })
       .select('number')
@@ -1132,7 +1394,7 @@ app.post('/api/quotes', requireAuth, async (req, res) => {
   }
 });
 app.put('/api/quotes/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quote = await Quote.findOneAndUpdate(
     { _id: req.params.id, ownerId, status: { $in: ['draft', 'pending'] } },
     { $set: req.body },
@@ -1147,7 +1409,7 @@ app.put('/api/quotes/:id', requireAuth, async (req, res) => {
         });
 });
 app.delete('/api/quotes/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quote = await Quote.findOne({ _id: req.params.id, ownerId }).select('_id status').lean();
   if (!quote) return res.status(404).json({ message: 'Orçamento não encontrado.' });
   if (quote.status === 'approved' || await Sale.exists({ ownerId, quoteId: String(quote._id) }))
@@ -1158,7 +1420,7 @@ app.delete('/api/quotes/:id', requireAuth, async (req, res) => {
     : res.status(404).json({ message: 'Orçamento não encontrado.' });
 });
 app.get('/api/quotes/follow-ups', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quotes = await Quote.find({
     ownerId,
     status: 'pending',
@@ -1184,7 +1446,7 @@ app.get('/api/quotes/follow-ups', requireAuth, async (req, res) => {
   );
 });
 app.post('/api/quotes/:id/sent', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quote = await Quote.findOneAndUpdate(
     { _id: req.params.id, ownerId, status: { $in: ['draft', 'pending'] } },
     { $set: { sentAt: new Date(), status: 'pending' } },
@@ -1199,7 +1461,7 @@ app.post('/api/quotes/:id/sent', requireAuth, async (req, res) => {
         });
 });
 app.post('/api/quotes/:id/approve', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quote = await Quote.findOne({ _id: req.params.id, ownerId });
   if (!quote)
     return res.status(404).json({ message: 'Orçamento não encontrado.' });
@@ -1229,12 +1491,12 @@ app.post('/api/quotes/:id/approve', requireAuth, async (req, res) => {
   return res.status(201).json(sale);
 });
 app.get('/api/sales', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   return res.json(await Sale.find({ ownerId }).sort({ createdAt: -1 }).lean());
 });
 app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const {
       paymentMethod,
       downPaymentCents,
