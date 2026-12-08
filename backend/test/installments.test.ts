@@ -3,7 +3,12 @@ import test from 'node:test';
 import {
   createInstallments,
   createRecurringInstallments,
+  splitSalePayment,
 } from '../src/finance/installments.js';
+import {
+  createBoletoInputContent,
+  createGeminiBoletoRequest,
+} from '../src/finance/boleto-input.js';
 
 test('divides saldo in exact cents and starts each installment on the same day', () => {
   const installments = createInstallments(
@@ -43,6 +48,40 @@ test('rejects invalid installment inputs', () => {
   assert.throws(() => createInstallments(100, 0, new Date()), RangeError);
   assert.throws(() => createInstallments(100, 121, new Date()), RangeError);
   assert.throws(() => createInstallments(0, 1, new Date()), RangeError);
+});
+
+test('splits a sale into a 50% entry and balance without losing cents', () => {
+  const split = splitSalePayment(1001);
+
+  assert.deepEqual(split, { downPaymentCents: 501, balanceDueCents: 500 });
+  assert.equal(split.downPaymentCents + split.balanceDueCents, 1001);
+  assert.throws(() => splitSalePayment(1), RangeError);
+});
+
+test('builds Gemini multimodal requests for images and PDFs', () => {
+  const image = createGeminiBoletoRequest('data:image/jpeg;base64,SGVsbG8=');
+  assert.deepEqual(image.contents[0].parts[1], {
+    inlineData: { mimeType: 'image/jpeg', data: 'SGVsbG8=' },
+  });
+  assert.equal(image.generationConfig.responseMimeType, 'application/json');
+
+  const pdf = createGeminiBoletoRequest('data:application/pdf;base64,JVBERg==');
+  assert.deepEqual(pdf.contents[0].parts[1], {
+    inlineData: { mimeType: 'application/pdf', data: 'JVBERg==' },
+  });
+});
+
+test('retains the OpenAI PDF content format and rejects unsupported boleto data', () => {
+  assert.deepEqual(
+    createBoletoInputContent('data:application/pdf;base64,JVBERg=='),
+    {
+      type: 'input_file',
+      filename: 'boleto.pdf',
+      file_data: 'data:application/pdf;base64,JVBERg==',
+      detail: 'high',
+    },
+  );
+  assert.throws(() => createGeminiBoletoRequest('data:text/plain;base64,SGVsbG8='), RangeError);
 });
 
 test('creates complete monthly fixed account schedules', () => {

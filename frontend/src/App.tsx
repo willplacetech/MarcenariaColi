@@ -9,6 +9,9 @@ const nav: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [{ id: 
 const money = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '—';
 type Customer = { _id: string; type: 'individual' | 'company'; name: string; document?: string; phone?: string; whatsapp?: string; email?: string; zipCode?: string; address?: string; number?: string; complement?: string; neighborhood?: string; city?: string; state?: string; notes?: string };
 type CompanySettings = { tradeName: string; legalName?: string; document?: string; phone?: string; email?: string; address?: string; pixKey?: string; bankDetails?: string; quoteIntro?: string; quoteThanks?: string; warrantyText?: string; defaultPaymentTerms?: string; defaultDeliveryTime?: string; defaultQuoteValidityDays: number; generalNotes?: string; logoDataUrl?: string };
+type AiProvider = 'openai' | 'gemini';
+type AiProviderConfig = { configured: boolean; masked: string };
+type AiSettings = { provider: AiProvider; providers: Record<AiProvider, AiProviderConfig> };
 type QuoteItem = { description: string; quantity: number; unit: string; unitPriceCents: number; totalCents: number; unitPriceInput?: string }; type QuoteEnvironment = { name: string; items: QuoteItem[] };
 type Quote = { _id: string; number: number; customerId: string; customerName: string; projectDescription?: string; environment?: string; environments?: QuoteEnvironment[]; environmentsEnabled?: boolean; items: QuoteItem[]; subtotalCents: number; discountCents: number; discountPercent: number; finalCents: number; deliveryTime?: string; paymentTerms?: string; validityDays: number; notes?: string; status: string; issueDate: string; sentAt?: string; city?: string; state?: string };
 type QuoteFollowUp = { _id: string; number: number; customerId: string; customerName: string; finalCents: number; sentAt: string; phone?: string; whatsapp?: string };
@@ -343,13 +346,150 @@ function CustomersPage() {
 
 const defaultSettings: CompanySettings = { tradeName: 'Coli Marcenaria', defaultQuoteValidityDays: 10 };
 function SettingsPage() {
-  const [form, setForm] = useState<CompanySettings>(defaultSettings), [saved, setSaved] = useState(false), [error, setError] = useState(''), [aiKey, setAiKey] = useState(''), [aiConfigured, setAiConfigured] = useState(false), [aiMasked, setAiMasked] = useState(''), [aiSaved, setAiSaved] = useState(false), [aiBusy, setAiBusy] = useState(false);
-  useEffect(() => { Promise.all([request<CompanySettings>('/settings/company'), request<{ configured: boolean; masked: string }>('/settings/ai')]).then(([settings, ai]) => { setForm(settings); setAiConfigured(ai.configured); setAiMasked(ai.masked); }).catch(e => setError(e instanceof Error ? e.message : 'Erro ao carregar configurações.')); }, []);
-  function change(key: keyof CompanySettings, value: string | number) { setForm(current => ({ ...current, [key]: value })); setSaved(false); }
-  function handleLogo(file?: File) { if (!file) return; if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { setError('Use uma imagem PNG, JPG ou WebP.'); return; } if (file.size > 1024 * 1024) { setError('A logo deve ter no máximo 1 MB.'); return; } const reader = new FileReader(); reader.onload = () => { setForm(current => ({ ...current, logoDataUrl: String(reader.result) })); setSaved(false); setError(''); }; reader.readAsDataURL(file); }
-  async function save(e: React.FormEvent) { e.preventDefault(); try { await request('/settings/company', { method: 'PUT', body: JSON.stringify(form) }); if (form.logoDataUrl) localStorage.setItem('coli_logo', form.logoDataUrl); setSaved(true); setTimeout(() => setSaved(false), 4500); } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível salvar.'); } }
-  async function saveAiKey() { setAiBusy(true); setError(''); try { const result = await request<{ configured: boolean; masked: string }>('/settings/ai', { method: 'PUT', body: JSON.stringify({ apiKey: aiKey }) }); setAiConfigured(result.configured); setAiMasked(result.masked); setAiKey(''); setAiSaved(true); setTimeout(() => setAiSaved(false), 4500); } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível salvar a chave da IA.'); } finally { setAiBusy(false); } }
-  return <main className="content">{saved && <div className="save-toast" role="status"><CheckCircle2 size={20} /><div><strong>Configurações salvas</strong><span>Suas alterações foram atualizadas com sucesso.</span></div><button className="toast-close" onClick={() => setSaved(false)}><X size={16} /></button></div>}<section className="page-toolbar"><div><p className="eyebrow">PERSONALIZAÇÃO</p><h2>Configurações gerais</h2><p className="page-subtitle">Esses dados aparecem nos documentos e mensagens da marcenaria.</p></div></section><form className="settings-form" onSubmit={save}><section className="settings-section logo-section"><div className="section-title"><Building2 size={19} /><div><h3>Identidade visual</h3><p>Esta logo será usada no sistema e nos orçamentos.</p></div></div><div className="logo-upload"><div className="logo-preview"><img src={form.logoDataUrl || '/coli-marcenaria.jpg'} alt="Logo da Coli Marcenaria" /></div><div><label className="upload-button">{form.logoDataUrl ? "Trocar logotipo" : "Adicionar logotipo"}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e => handleLogo(e.target.files?.[0])} /></label><small>PNG, JPG ou WebP, até 1 MB.</small></div></div></section><section className="settings-section ai-settings"><div className="section-title"><Settings size={19} /><div><h3>Integração com IA</h3><p>Use a IA para ler boletos por foto ou câmera.</p></div></div><div><label className="wide">Chave da OpenAI<input type="password" value={aiKey} onChange={e => setAiKey(e.target.value)} placeholder={aiConfigured ? aiMasked : 'Cole sua chave sk-...'} autoComplete="off" /></label><small className="settings-help">{aiConfigured ? 'Chave configurada: ' + aiMasked + '. Digite uma nova chave para substituir.' : 'A chave fica protegida no backend e não é exibida novamente.'}</small><div className="save-bar ai-save-bar"><span>{aiSaved ? 'Chave da IA salva com segurança.' : 'Necessária para interpretar boletos automaticamente.'}</span><button type="button" className="primary" onClick={saveAiKey} disabled={aiBusy || !aiKey.trim()}>{aiBusy ? 'Salvando...' : 'Salvar chave da IA'}</button></div></div></section><section className="settings-section"><div className="section-title"><Building2 size={19} /><div><h3>Dados da empresa</h3><p>Informações básicas do seu negócio.</p></div></div><div className="form-grid"><label>Nome fantasia<input value={form.tradeName} onChange={e => change('tradeName', e.target.value)} required /></label><label>Razão social<input value={form.legalName ?? ''} onChange={e => change('legalName', e.target.value)} /></label><label>CNPJ<input value={form.document ?? ''} onChange={e => change('document', e.target.value)} /></label><label>Telefone<input value={form.phone ?? ''} onChange={e => change('phone', e.target.value)} /></label><label>E-mail<input type="email" value={form.email ?? ''} onChange={e => change('email', e.target.value)} /></label><label className="wide"><span><MapPin size={13} /> Endereço</span><input value={form.address ?? ''} onChange={e => change('address', e.target.value)} /></label></div></section><section className="settings-section"><div className="section-title"><FileText size={19} /><div><h3>Padrões dos orçamentos</h3><p>Usados automaticamente ao criar uma proposta.</p></div></div><div className="form-grid"><label>Validade padrão (dias)<input type="number" min={1} value={form.defaultQuoteValidityDays} onChange={e => change('defaultQuoteValidityDays', Number(e.target.value))} /></label><label>Prazo de entrega padrão<input value={form.defaultDeliveryTime ?? ''} onChange={e => change('defaultDeliveryTime', e.target.value)} placeholder="Ex.: 45 dias úteis" /></label><label className="wide">Mensagem de apresentação<textarea value={form.quoteIntro ?? ''} onChange={e => change('quoteIntro', e.target.value)} /></label><label className="wide">Condições de pagamento padrão<textarea value={form.defaultPaymentTerms ?? ''} onChange={e => change('defaultPaymentTerms', e.target.value)} /></label><label className="wide">Texto padrão de garantia<textarea value={form.warrantyText ?? ''} onChange={e => change('warrantyText', e.target.value)} /></label><label className="wide">Mensagem de agradecimento<textarea value={form.quoteThanks ?? ''} onChange={e => change('quoteThanks', e.target.value)} /></label></div></section><section className="settings-section"><div className="section-title"><WalletCards size={19} /><div><h3>Recebimentos</h3><p>Dados que podem aparecer nos PDFs.</p></div></div><div className="form-grid"><label>Chave PIX<input value={form.pixKey ?? ''} onChange={e => change('pixKey', e.target.value)} /></label><label className="wide">Dados bancários<textarea value={form.bankDetails ?? ''} onChange={e => change('bankDetails', e.target.value)} /></label></div></section>{error && <div className="error">{error}</div>}<div className="save-bar"><span>{saved ? 'Configurações salvas com sucesso.' : 'As alterações ficam disponíveis para os próximos orçamentos.'}</span><button className="primary"><CheckCircle2 size={17} /> Salvar configurações</button></div></form></main>;
+  const [form, setForm] = useState<CompanySettings>(defaultSettings);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+  const [aiProvider, setAiProvider] = useState<AiProvider>('openai');
+  const [aiProviders, setAiProviders] = useState<Record<AiProvider, AiProviderConfig>>({
+    openai: { configured: false, masked: '' },
+    gemini: { configured: false, masked: '' },
+  });
+  const [aiKey, setAiKey] = useState('');
+  const [aiSaved, setAiSaved] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const activeAi = aiProviders[aiProvider];
+
+  useEffect(() => {
+    Promise.all([
+      request<CompanySettings>('/settings/company'),
+      request<AiSettings>('/settings/ai'),
+    ]).then(([settings, ai]) => {
+      setForm(settings);
+      setAiProvider(ai.provider);
+      setAiProviders(ai.providers);
+    }).catch(e => setError(e instanceof Error ? e.message : 'Erro ao carregar configurações.'));
+  }, []);
+
+  function change(key: keyof CompanySettings, value: string | number) {
+    setForm(current => ({ ...current, [key]: value }));
+    setSaved(false);
+  }
+
+  function handleLogo(file?: File) {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setError('Use uma imagem PNG, JPG ou WebP.');
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      setError('A logo deve ter no máximo 1 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setForm(current => ({ ...current, logoDataUrl: String(reader.result) }));
+      setSaved(false);
+      setError('');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await request('/settings/company', { method: 'PUT', body: JSON.stringify(form) });
+      if (form.logoDataUrl) localStorage.setItem('coli_logo', form.logoDataUrl);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 4500);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível salvar.');
+    }
+  }
+
+  async function saveAiKey() {
+    setAiBusy(true);
+    setError('');
+    try {
+      const result = await request<AiSettings>('/settings/ai', {
+        method: 'PUT',
+        body: JSON.stringify({ provider: aiProvider, apiKey: aiKey.trim() }),
+      });
+      setAiProvider(result.provider);
+      setAiProviders(result.providers);
+      setAiKey('');
+      setAiSaved(true);
+      setTimeout(() => setAiSaved(false), 4500);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível salvar a chave da IA.');
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  return <main className="content">
+    {saved && <div className="save-toast" role="status"><CheckCircle2 size={20} /><div><strong>Configurações salvas</strong><span>Suas alterações foram atualizadas com sucesso.</span></div><button className="toast-close" onClick={() => setSaved(false)}><X size={16} /></button></div>}
+    <section className="page-toolbar"><div><p className="eyebrow">PERSONALIZAÇÃO</p><h2>Configurações gerais</h2><p className="page-subtitle">Esses dados aparecem nos documentos e mensagens da marcenaria.</p></div></section>
+    <form className="settings-form" onSubmit={save}>
+      <section className="settings-section logo-section">
+        <div className="section-title"><Building2 size={19} /><div><h3>Identidade visual</h3><p>Esta logo será usada no sistema e nos orçamentos.</p></div></div>
+        <div className="logo-upload"><div className="logo-preview"><img src={form.logoDataUrl || '/coli-marcenaria.jpg'} alt="Logo da Coli Marcenaria" /></div><div><label className="upload-button">{form.logoDataUrl ? 'Trocar logotipo' : 'Adicionar logotipo'}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e => handleLogo(e.target.files?.[0])} /></label><small>PNG, JPG ou WebP, até 1 MB.</small></div></div>
+      </section>
+      <section className="settings-section ai-settings">
+        <div className="section-title"><Settings size={19} /><div><h3>Integração com IA</h3><p>Escolha o provedor para ler boletos por foto, câmera ou PDF.</p></div></div>
+        <div>
+          <label className="wide">Provedor de IA
+            <select value={aiProvider} onChange={e => {
+              const provider = e.target.value;
+              if (provider === 'openai' || provider === 'gemini') {
+                setAiProvider(provider);
+                setAiKey('');
+                setAiSaved(false);
+              }
+            }}>
+              <option value="openai">OpenAI</option>
+              <option value="gemini">Google Gemini</option>
+            </select>
+          </label>
+          <label className="wide">{aiProvider === 'gemini' ? 'Chave da API Google Gemini' : 'Chave da API OpenAI'}
+            <input type="password" value={aiKey} onChange={e => setAiKey(e.target.value)} placeholder={activeAi.configured ? activeAi.masked || 'Chave configurada no servidor' : aiProvider === 'gemini' ? 'Cole sua chave Google AI' : 'Cole sua chave sk-...'} autoComplete="off" />
+          </label>
+          <small className="settings-help">{activeAi.configured ? `Chave configurada${activeAi.masked ? `: ${activeAi.masked}` : ' no servidor'}. Digite uma nova chave para substituir.` : 'A chave fica protegida no backend e não é exibida novamente.'}</small>
+          <div className="save-bar ai-save-bar">
+            <span>{aiSaved ? 'Provedor de IA salvo com segurança.' : 'As chaves são armazenadas criptografadas no backend.'}</span>
+            <button type="button" className="primary" onClick={saveAiKey} disabled={aiBusy || (!aiKey.trim() && !activeAi.configured)}>{aiBusy ? 'Salvando...' : aiKey.trim() ? 'Salvar chave e provedor' : 'Usar provedor configurado'}</button>
+          </div>
+        </div>
+      </section>
+      <section className="settings-section">
+        <div className="section-title"><Building2 size={19} /><div><h3>Dados da empresa</h3><p>Informações básicas do seu negócio.</p></div></div>
+        <div className="form-grid">
+          <label>Nome fantasia<input value={form.tradeName} onChange={e => change('tradeName', e.target.value)} required /></label>
+          <label>Razão social<input value={form.legalName ?? ''} onChange={e => change('legalName', e.target.value)} /></label>
+          <label>CNPJ<input value={form.document ?? ''} onChange={e => change('document', e.target.value)} /></label>
+          <label>Telefone<input value={form.phone ?? ''} onChange={e => change('phone', e.target.value)} /></label>
+          <label>E-mail<input type="email" value={form.email ?? ''} onChange={e => change('email', e.target.value)} /></label>
+          <label className="wide"><span><MapPin size={13} /> Endereço</span><input value={form.address ?? ''} onChange={e => change('address', e.target.value)} /></label>
+        </div>
+      </section>
+      <section className="settings-section">
+        <div className="section-title"><FileText size={19} /><div><h3>Padrões dos orçamentos</h3><p>Usados automaticamente ao criar uma proposta.</p></div></div>
+        <div className="form-grid">
+          <label>Validade padrão (dias)<input type="number" min={1} value={form.defaultQuoteValidityDays} onChange={e => change('defaultQuoteValidityDays', Number(e.target.value))} /></label>
+          <label>Prazo de entrega padrão<input value={form.defaultDeliveryTime ?? ''} onChange={e => change('defaultDeliveryTime', e.target.value)} placeholder="Ex.: 45 dias úteis" /></label>
+          <label className="wide">Mensagem de apresentação<textarea value={form.quoteIntro ?? ''} onChange={e => change('quoteIntro', e.target.value)} /></label>
+          <label className="wide">Condições de pagamento padrão<textarea value={form.defaultPaymentTerms ?? ''} onChange={e => change('defaultPaymentTerms', e.target.value)} /></label>
+          <label className="wide">Texto padrão de garantia<textarea value={form.warrantyText ?? ''} onChange={e => change('warrantyText', e.target.value)} /></label>
+          <label className="wide">Mensagem de agradecimento<textarea value={form.quoteThanks ?? ''} onChange={e => change('quoteThanks', e.target.value)} /></label>
+        </div>
+      </section>
+      <section className="settings-section">
+        <div className="section-title"><WalletCards size={19} /><div><h3>Recebimentos</h3><p>Dados que podem aparecer nos PDFs.</p></div></div>
+        <div className="form-grid"><label>Chave PIX<input value={form.pixKey ?? ''} onChange={e => change('pixKey', e.target.value)} /></label><label className="wide">Dados bancários<textarea value={form.bankDetails ?? ''} onChange={e => change('bankDetails', e.target.value)} /></label></div>
+      </section>
+      {error && <div className="error">{error}</div>}
+      <div className="save-bar"><span>{saved ? 'Configurações salvas com sucesso.' : 'As alterações ficam disponíveis para os próximos orçamentos.'}</span><button className="primary"><CheckCircle2 size={17} /> Salvar configurações</button></div>
+    </form>
+  </main>;
 }
 
 type DashboardPeriod = { mode: 'month' | 'year' | 'custom'; from: string; to: string };

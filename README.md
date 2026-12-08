@@ -10,7 +10,7 @@ MVP em React + TypeScript + Vite, com API Express + TypeScript e MongoDB/Mongoos
 4. Execute `npm run dev`.
 5. Acesse `http://localhost:5173` e crie o primeiro usuário.
 
-A chave de IA nunca deve ser colocada no frontend; a integração de boletos será feita exclusivamente no backend em etapa posterior.
+Em **Configurações > Integração com IA**, selecione OpenAI ou Google Gemini e informe a chave correspondente. As chaves são armazenadas criptografadas no backend. Como alternativa, configure `OPENAI_API_KEY` ou `GEMINI_API_KEY` somente no ambiente do backend. A leitura de boletos aceita imagens e PDFs de até 10 MB; confira os dados extraídos antes de salvar o lançamento.
 
 ## Deploy no Render
 

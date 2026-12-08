@@ -19,13 +19,17 @@ export interface CompanySettingsDocument {
   generalNotes?: string;
   logoDataUrl?: string;
   openAiApiKeyEncrypted?: string;
+  geminiApiKeyEncrypted?: string;
+  aiProvider?: 'openai' | 'gemini';
 }
 
 const companySettingsSchema = new Schema<CompanySettingsDocument>({
   ownerId: { type: String, required: true, unique: true }, tradeName: { type: String, default: 'Coli Marcenaria' },
   legalName: String, document: String, phone: String, email: String, address: String, pixKey: String, bankDetails: String,
   quoteIntro: String, quoteThanks: String, warrantyText: String, defaultPaymentTerms: String, defaultDeliveryTime: String,
-  defaultQuoteValidityDays: { type: Number, default: 10 }, generalNotes: String, logoDataUrl: String, openAiApiKeyEncrypted: String,
+  defaultQuoteValidityDays: { type: Number, default: 10 }, generalNotes: String, logoDataUrl: String,
+  openAiApiKeyEncrypted: String, geminiApiKeyEncrypted: String,
+  aiProvider: { type: String, enum: ['openai', 'gemini'], default: 'openai' },
 }, { timestamps: true });
 
 export const CompanySettings = model<CompanySettingsDocument>('CompanySettings', companySettingsSchema);

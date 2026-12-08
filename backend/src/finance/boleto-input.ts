@@ -1,10 +1,18 @@
 const MAX_BOLETO_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const BOLETO_PROMPT =
+  'Leia este boleto brasileiro. Extraia somente os dados visíveis, não invente valores. Retorne JSON conforme o schema: descrição do beneficiário, valor em reais, vencimento ISO YYYY-MM-DD, linha digitável e confiança de 0 a 1. Se um campo não estiver legível, use string vazia ou null.';
+
+export type BoletoFileData = {
+  mimeType: string;
+  data: string;
+  dataUrl: string;
+};
 
 type BoletoInputContent =
   | { type: 'input_image'; image_url: string; detail: 'original' }
   | { type: 'input_file'; filename: 'boleto.pdf'; file_data: string; detail: 'high' };
 
-export function createBoletoInputContent(fileDataUrl: unknown): BoletoInputContent {
+export function parseBoletoFileData(fileDataUrl: unknown): BoletoFileData {
   if (typeof fileDataUrl !== 'string') {
     throw new RangeError('Envie uma foto, imagem ou PDF válido do boleto.');
   }
@@ -21,9 +29,42 @@ export function createBoletoInputContent(fileDataUrl: unknown): BoletoInputConte
     throw new RangeError('O arquivo deve ter no máximo 10 MB.');
   }
 
-  if (match[1] === 'application/pdf') {
-    return { type: 'input_file', filename: 'boleto.pdf', file_data: fileDataUrl, detail: 'high' };
+  return { mimeType: match[1], data: base64, dataUrl: fileDataUrl };
+}
+
+export function createBoletoInputContent(fileDataUrl: unknown): BoletoInputContent {
+  const file = parseBoletoFileData(fileDataUrl);
+  if (file.mimeType === 'application/pdf') {
+    return { type: 'input_file', filename: 'boleto.pdf', file_data: file.dataUrl, detail: 'high' };
   }
 
-  return { type: 'input_image', image_url: fileDataUrl, detail: 'original' };
+  return { type: 'input_image', image_url: file.dataUrl, detail: 'original' };
+}
+
+export function createGeminiBoletoRequest(fileDataUrl: unknown) {
+  const file = parseBoletoFileData(fileDataUrl);
+  return {
+    contents: [
+      {
+        parts: [
+          { text: BOLETO_PROMPT },
+          { inlineData: { mimeType: file.mimeType, data: file.data } },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          description: { type: 'STRING' },
+          amount: { type: 'NUMBER', nullable: true },
+          dueDate: { type: 'STRING', nullable: true },
+          digitableLine: { type: 'STRING' },
+          confidence: { type: 'NUMBER' },
+        },
+        required: ['description', 'amount', 'dueDate', 'digitableLine', 'confidence'],
+      },
+    },
+  };
 }

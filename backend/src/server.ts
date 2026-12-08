@@ -25,7 +25,12 @@ import {
 import {
   createInstallments,
   createRecurringInstallments,
+  splitSalePayment,
 } from './finance/installments.js';
+import {
+  createBoletoInputContent,
+  createGeminiBoletoRequest,
+} from './finance/boleto-input.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
@@ -529,18 +534,25 @@ app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => {
 app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const settings = await CompanySettings.findOne({ ownerId })
-    .select('openAiApiKeyEncrypted')
+    .select('openAiApiKeyEncrypted geminiApiKeyEncrypted aiProvider')
     .lean();
-  const apiKey =
-    decryptSecret(settings?.openAiApiKeyEncrypted) ||
-    process.env.OPENAI_API_KEY;
+  const provider = settings?.aiProvider ?? 'openai';
+  const apiKey = provider === 'gemini'
+    ? decryptSecret(settings?.geminiApiKeyEncrypted) || process.env.GEMINI_API_KEY
+    : decryptSecret(settings?.openAiApiKeyEncrypted) || process.env.OPENAI_API_KEY;
   const { fileDataUrl, imageDataUrl } = req.body as {
     fileDataUrl?: string;
     imageDataUrl?: string;
   };
-  let boletoInputContent: ReturnType<typeof createBoletoInputContent>;
+  const boletoDataUrl = fileDataUrl ?? imageDataUrl;
+  let boletoInputContent: ReturnType<typeof createBoletoInputContent> | undefined;
+  let geminiRequest: ReturnType<typeof createGeminiBoletoRequest> | undefined;
   try {
-    boletoInputContent = createBoletoInputContent(fileDataUrl ?? imageDataUrl);
+    if (provider === 'gemini') {
+      geminiRequest = createGeminiBoletoRequest(boletoDataUrl);
+    } else {
+      boletoInputContent = createBoletoInputContent(boletoDataUrl);
+    }
   } catch (error) {
     if (error instanceof RangeError)
       return res.status(400).json({ message: error.message });
@@ -551,9 +563,38 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
       .status(503)
       .json({
         message:
-          'A leitura por IA ainda não está configurada. Adicione OPENAI_API_KEY no arquivo .env do backend.',
+          provider === 'gemini'
+            ? 'A leitura por Gemini não está configurada. Informe uma chave Google Gemini nas configurações ou defina GEMINI_API_KEY no backend.'
+            : 'A leitura por OpenAI não está configurada. Informe uma chave OpenAI nas configurações ou defina OPENAI_API_KEY no backend.',
       });
   try {
+    if (provider === 'gemini') {
+      const response = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        {
+          method: 'POST',
+          headers: {
+            'x-goog-api-key': apiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(geminiRequest),
+        },
+      );
+      const payload = await response.json() as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+        error?: { message?: string };
+      };
+      if (!response.ok)
+        return res.status(502).json({
+          message: payload.error?.message ?? 'O Gemini não conseguiu interpretar o boleto.',
+        });
+      const output = payload.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
+      if (!output) throw new Error('Gemini returned no structured text.');
+      return res.json(JSON.parse(output));
+    }
+
+    if (!boletoInputContent)
+      throw new Error('Boleto input content was not prepared for OpenAI.');
     const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
@@ -562,18 +603,16 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
       },
       body: JSON.stringify({
         model: process.env.OPENAI_VISION_MODEL ?? 'gpt-4o-mini',
-        input: [
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'input_text',
-                text: 'Leia este boleto brasileiro. Extraia somente os dados visíveis, não invente valores. Retorne JSON conforme o schema: descrição do beneficiário, valor em reais, vencimento ISO YYYY-MM-DD, linha digitável e confiança de 0 a 1. Se um campo não estiver legível, use string vazia ou null.',
-              },
-              boletoInputContent,
-            ],
-          },
-        ],
+        input: [{
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: 'Leia este boleto brasileiro. Extraia somente os dados visíveis, não invente valores. Retorne JSON conforme o schema: descrição do beneficiário, valor em reais, vencimento ISO YYYY-MM-DD, linha digitável e confiança de 0 a 1. Se um campo não estiver legível, use string vazia ou null.',
+            },
+            boletoInputContent,
+          ],
+        }],
         text: {
           format: {
             type: 'json_schema',
@@ -588,13 +627,7 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
                 digitableLine: { type: 'string' },
                 confidence: { type: 'number' },
               },
-              required: [
-                'description',
-                'amount',
-                'dueDate',
-                'digitableLine',
-                'confidence',
-              ],
+              required: ['description', 'amount', 'dueDate', 'digitableLine', 'confidence'],
               additionalProperties: false,
             },
           },
@@ -606,13 +639,9 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
       error?: { message?: string };
     };
     if (!response.ok)
-      return res
-        .status(502)
-        .json({
-          message:
-            payload.error?.message ??
-            'A IA não conseguiu interpretar o boleto.',
-        });
+      return res.status(502).json({
+        message: payload.error?.message ?? 'A IA não conseguiu interpretar o boleto.',
+      });
     return res.json(JSON.parse(payload.output_text ?? '{}'));
   } catch (error) {
     console.error('Boleto AI failed:', error);
@@ -775,28 +804,47 @@ app.put('/api/settings/company', requireAuth, async (req, res) => {
 app.get('/api/settings/ai', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const settings = await CompanySettings.findOne({ ownerId })
-    .select('openAiApiKeyEncrypted')
+    .select('openAiApiKeyEncrypted geminiApiKeyEncrypted aiProvider')
     .lean();
-  const key = decryptSecret(settings?.openAiApiKeyEncrypted);
+  const openAiKey = decryptSecret(settings?.openAiApiKeyEncrypted);
+  const geminiKey = decryptSecret(settings?.geminiApiKeyEncrypted);
+  const maskKey = (key: string) => key ? `${key.slice(0, 7)}...${key.slice(-4)}` : '';
   return res.json({
-    configured: Boolean(key),
-    masked: key ? `${key.slice(0, 7)}...${key.slice(-4)}` : '',
+    provider: settings?.aiProvider ?? 'openai',
+    providers: {
+      openai: {
+        configured: Boolean(openAiKey || process.env.OPENAI_API_KEY),
+        masked: maskKey(openAiKey),
+      },
+      gemini: {
+        configured: Boolean(geminiKey || process.env.GEMINI_API_KEY),
+        masked: maskKey(geminiKey),
+      },
+    },
   });
 });
 app.put('/api/settings/ai', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
+  const legacyRequest = req.body?.provider === undefined;
   const apiKey = String(req.body?.apiKey ?? '').trim();
-  if (apiKey && !apiKey.startsWith('sk-'))
-    return res
-      .status(400)
-      .json({ message: 'A chave da OpenAI parece inválida.' });
-  const update = apiKey
-    ? { openAiApiKeyEncrypted: encryptSecret(apiKey) }
-    : { $unset: { openAiApiKeyEncrypted: 1 } };
+  const provider = req.body?.provider ?? 'openai';
+  if (provider !== 'openai' && provider !== 'gemini')
+    return res.status(400).json({ message: 'Selecione um provedor de IA válido.' });
+  if (apiKey && provider === 'openai' && !apiKey.startsWith('sk-'))
+    return res.status(400).json({ message: 'A chave da OpenAI parece inválida.' });
+  if (apiKey.length > 512)
+    return res.status(400).json({ message: 'A chave da IA excede o tamanho permitido.' });
+  const keyField = provider === 'gemini' ? 'geminiApiKeyEncrypted' : 'openAiApiKeyEncrypted';
   const settings = await CompanySettings.findOneAndUpdate(
     { ownerId },
     {
-      ...update,
+      $set: {
+        aiProvider: provider,
+        ...(apiKey ? { [keyField]: encryptSecret(apiKey) } : {}),
+      },
+      ...(legacyRequest && !apiKey
+        ? { $unset: { openAiApiKeyEncrypted: 1 } }
+        : {}),
       $setOnInsert: {
         ownerId,
         tradeName: 'Coli Marcenaria',
@@ -805,9 +853,21 @@ app.put('/api/settings/ai', requireAuth, async (req, res) => {
     },
     { new: true, upsert: true }
   ).lean();
+  const storedOpenAiKey = decryptSecret(settings?.openAiApiKeyEncrypted);
+  const storedGeminiKey = decryptSecret(settings?.geminiApiKeyEncrypted);
+  const maskKey = (key: string) => key ? `${key.slice(0, 7)}...${key.slice(-4)}` : '';
   return res.json({
-    configured: Boolean(settings?.openAiApiKeyEncrypted),
-    masked: apiKey ? `${apiKey.slice(0, 7)}...${apiKey.slice(-4)}` : '',
+    provider,
+    providers: {
+      openai: {
+        configured: Boolean(storedOpenAiKey || process.env.OPENAI_API_KEY),
+        masked: maskKey(storedOpenAiKey),
+      },
+      gemini: {
+        configured: Boolean(storedGeminiKey || process.env.GEMINI_API_KEY),
+        masked: maskKey(storedGeminiKey),
+      },
+    },
   });
 });
 app.get('/api/appointments', requireAuth, async (req, res) => {
