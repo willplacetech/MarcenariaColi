@@ -594,6 +594,18 @@ app.post('/api/transactions', async (req, res) => {
           message: 'Tipo, descrição, valor e vencimento são obrigatórios.',
         });
 
+    const existingTransaction = await Transaction.findOne({
+      ownerId,
+      description: String(description).trim(),
+      amountCents: Number(amountCents),
+      dueDate: new Date(String(dueDate)),
+    }).lean();
+    if (existingTransaction) {
+      return res
+        .status(409)
+        .json({ message: 'Já existe um lançamento com esta descrição, valor e data de vencimento.' });
+    }
+
     const normalizedRecurrence =
       recurrence === 'monthly' || recurrence === 'yearly' ? recurrence : 'none';
     if (normalizedRecurrence === 'none') {
