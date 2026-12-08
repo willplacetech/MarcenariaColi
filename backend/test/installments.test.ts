@@ -9,6 +9,7 @@ import {
   createBoletoFileDataUrl,
   createBoletoInputContent,
   createGeminiBoletoRequest,
+  BOLETO_PROMPT,
   MAX_BOLETO_FILE_SIZE_BYTES,
   parseGeminiBoletoResponse,
 } from '../src/finance/boleto-input.js';
@@ -63,6 +64,9 @@ test('splits a sale into a 50% entry and balance without losing cents', () => {
 
 test('builds Gemini multimodal requests for images and PDFs', () => {
   const image = createGeminiBoletoRequest('data:image/jpeg;base64,SGVsbG8=');
+  assert.deepEqual(image.contents[0].parts[0], { text: BOLETO_PROMPT });
+  assert.equal('responseSchema' in image.generationConfig, false);
+  assert.equal(BOLETO_PROMPT, 'Você é um leitor de boletos bancários brasileiros.\nAnalise esta imagem e retorne APENAS um JSON com:\nlinha_digitavel, codigo_barras, valor, vencimento, beneficiario.\nSe não conseguir ler, retorne {"erro": "nao_identificado"}');
   assert.deepEqual(image.contents[0].parts[1], {
     inlineData: { mimeType: 'image/jpeg', data: 'SGVsbG8=' },
   });
@@ -76,17 +80,29 @@ test('builds Gemini multimodal requests for images and PDFs', () => {
 
 test('parses Gemini boleto data and surfaces blocked or malformed responses', () => {
   const boleto = {
-    description: 'Fornecedor',
-    amount: 125.5,
-    dueDate: '2026-10-10',
-    digitableLine: '123',
-    confidence: 0.9,
+    beneficiario: 'Fornecedor',
+    valor: 'R$ 125,50',
+    vencimento: '10/10/2026',
+    linha_digitavel: '123',
+    codigo_barras: '456',
   };
   assert.deepEqual(
     parseGeminiBoletoResponse({
       candidates: [{ content: { parts: [{ text: JSON.stringify(boleto) }] } }],
     }),
-    boleto,
+    {
+      description: 'Fornecedor',
+      amount: 125.5,
+      dueDate: '2026-10-10',
+      digitableLine: '123',
+      barcode: '456',
+    },
+  );
+  assert.throws(
+    () => parseGeminiBoletoResponse({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ erro: 'nao_identificado' }) }] } }],
+    }),
+    /Boleto não identificado/,
   );
   assert.throws(
     () => parseGeminiBoletoResponse({ promptFeedback: { blockReason: 'SAFETY' } }),

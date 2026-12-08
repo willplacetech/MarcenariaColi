@@ -1,6 +1,6 @@
 export const MAX_BOLETO_FILE_SIZE_BYTES = 10 * 1024 * 1024;
-const BOLETO_PROMPT =
-  'Leia este boleto brasileiro. Extraia somente os dados visíveis, não invente valores. Retorne JSON conforme o schema: descrição do beneficiário, valor em reais, vencimento ISO YYYY-MM-DD, linha digitável e confiança de 0 a 1. Se um campo não estiver legível, use string vazia ou null.';
+export const BOLETO_PROMPT =
+  'Você é um leitor de boletos bancários brasileiros.\nAnalise esta imagem e retorne APENAS um JSON com:\nlinha_digitavel, codigo_barras, valor, vencimento, beneficiario.\nSe não conseguir ler, retorne {"erro": "nao_identificado"}';
 
 export type BoletoFileData = {
   mimeType: string;
@@ -84,18 +84,65 @@ export function createGeminiBoletoRequest(fileDataUrl: unknown) {
     ],
     generationConfig: {
       responseMimeType: 'application/json',
-      responseSchema: {
-        type: 'OBJECT',
-        properties: {
-          description: { type: 'STRING' },
-          amount: { type: 'NUMBER', nullable: true },
-          dueDate: { type: 'STRING', nullable: true },
-          digitableLine: { type: 'STRING' },
-          confidence: { type: 'NUMBER' },
-        },
-        required: ['description', 'amount', 'dueDate', 'digitableLine', 'confidence'],
-      },
     },
+  };
+}
+
+export function parseBoletoRecognitionResponse(payload: unknown) {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    throw new Error('A IA retornou uma resposta inválida.');
+  }
+
+  const response = payload as Record<string, unknown>;
+  if (response.erro === 'nao_identificado') {
+    throw new Error('Boleto não identificado. Tente uma foto mais nítida.');
+  }
+
+  const beneficiary =
+    typeof response.beneficiario === 'string' ? response.beneficiario.trim() : '';
+  const digitableLine =
+    typeof response.linha_digitavel === 'string' ? response.linha_digitavel.trim() : '';
+  const barcode =
+    typeof response.codigo_barras === 'string' ? response.codigo_barras.trim() : '';
+  const rawAmount = response.valor;
+  let amount: number | null = null;
+  if (typeof rawAmount === 'number' && Number.isFinite(rawAmount)) {
+    amount = rawAmount;
+  } else if (typeof rawAmount === 'string' && rawAmount.trim()) {
+    const normalizedAmount = rawAmount.trim().replace(/[^\d,.-]/g, '');
+    const decimalAmount = normalizedAmount.includes(',')
+      ? normalizedAmount.replace(/\./g, '').replace(',', '.')
+      : normalizedAmount;
+    const parsedAmount = Number(decimalAmount);
+    if (Number.isFinite(parsedAmount)) amount = parsedAmount;
+  }
+
+  const rawDueDate =
+    typeof response.vencimento === 'string' ? response.vencimento.trim() : '';
+  const formattedDueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDueDate)
+    ? rawDueDate
+    : /^(\d{2})\/(\d{2})\/(\d{4})$/.test(rawDueDate)
+      ? rawDueDate.replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, '$3-$2-$1')
+      : null;
+  const parsedDueDate = formattedDueDate
+    ? new Date(`${formattedDueDate}T00:00:00.000Z`)
+    : null;
+  const dueDate =
+    parsedDueDate && !Number.isNaN(parsedDueDate.getTime()) &&
+    parsedDueDate.toISOString().slice(0, 10) === formattedDueDate
+      ? formattedDueDate
+      : null;
+
+  if (!beneficiary && amount === null && !dueDate && !digitableLine && !barcode) {
+    throw new Error('Boleto não identificado. Tente uma foto mais nítida.');
+  }
+
+  return {
+    description: beneficiary,
+    amount,
+    dueDate,
+    digitableLine,
+    barcode,
   };
 }
 
@@ -121,7 +168,7 @@ export function parseGeminiBoletoResponse(payload: unknown): unknown {
   }
 
   try {
-    return JSON.parse(output) as unknown;
+    return parseBoletoRecognitionResponse(JSON.parse(output) as unknown);
   } catch (error) {
     if (error instanceof SyntaxError) {
       throw new Error('O Gemini retornou dados em formato inválido. Tente novamente.');

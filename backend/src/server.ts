@@ -32,7 +32,9 @@ import {
   createBoletoFileDataUrl,
   createBoletoInputContent,
   createGeminiBoletoRequest,
+  BOLETO_PROMPT,
   MAX_BOLETO_FILE_SIZE_BYTES,
+  parseBoletoRecognitionResponse,
   parseGeminiBoletoResponse,
 } from './finance/boleto-input.js';
 import { Sale } from './models/Sale.js';
@@ -638,29 +640,13 @@ app.post('/api/transactions/read-boleto', requireAuth, parseBoletoUpload, async 
           content: [
             {
               type: 'input_text',
-              text: 'Leia este boleto brasileiro. Extraia somente os dados visíveis, não invente valores. Retorne JSON conforme o schema: descrição do beneficiário, valor em reais, vencimento ISO YYYY-MM-DD, linha digitável e confiança de 0 a 1. Se um campo não estiver legível, use string vazia ou null.',
+              text: BOLETO_PROMPT,
             },
             boletoInputContent,
           ],
         }],
         text: {
-          format: {
-            type: 'json_schema',
-            name: 'boleto_fields',
-            strict: true,
-            schema: {
-              type: 'object',
-              properties: {
-                description: { type: 'string' },
-                amount: { type: ['number', 'null'] },
-                dueDate: { type: ['string', 'null'] },
-                digitableLine: { type: 'string' },
-                confidence: { type: 'number' },
-              },
-              required: ['description', 'amount', 'dueDate', 'digitableLine', 'confidence'],
-              additionalProperties: false,
-            },
-          },
+          format: { type: 'json_object' },
         },
       }),
     });
@@ -672,7 +658,9 @@ app.post('/api/transactions/read-boleto', requireAuth, parseBoletoUpload, async 
       return res.status(502).json({
         message: payload.error?.message ?? 'A IA não conseguiu interpretar o boleto.',
       });
-    return res.json(JSON.parse(payload.output_text ?? '{}'));
+    return res.json(
+      parseBoletoRecognitionResponse(JSON.parse(payload.output_text ?? '{}') as unknown),
+    );
   } catch (error) {
     console.error('Boleto AI failed:', error);
     return res
