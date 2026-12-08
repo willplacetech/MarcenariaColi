@@ -28,6 +28,13 @@ function whatsappLink(number: string, message: string) {
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  if (bytes >= 1024) return (bytes / 1024).toFixed(2) + ' KB';
+  return bytes + ' B';
+}
+
 function quoteWhatsAppMessage(quote: Quote) {
   const items = quote.items.map(item => `• ${item.description} — ${item.quantity} ${item.unit}: ${money(item.totalCents / 100)}`);
   return [
@@ -279,11 +286,61 @@ function QuotesPage() {
 }
 function FinancePage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]), [accounts, setAccounts] = useState<AccountPlan[]>([]), [centers, setCenters] = useState<CostCenter[]>([]), [customers, setCustomers] = useState<Customer[]>([]), [open, setOpen] = useState(false), [editingTransactionId, setEditingTransactionId] = useState<string | null>(null), [catalogEditor, setCatalogEditor] = useState<CatalogEditor | null>(null), [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null), [selectedTransactionIds, setSelectedTransactionIds] = useState<Set<string>>(new Set()), [settlementPayment, setSettlementPayment] = useState('pix'), [error, setError] = useState(''), [busy, setBusy] = useState(false), [boletoReading, setBoletoReading] = useState(false), [filterType, setFilterType] = useState('all'), [filterStatus, setFilterStatus] = useState('all');
+  const [lastBoletoDiagnostic, setLastBoletoDiagnostic] = useState<string | null>(null);
   const [form, setForm] = useState({ type: 'payable' as Transaction['type'], description: '', amount: '', dueDate: new Date().toISOString().slice(0, 10), notes: '', accountId: '', costCenterId: '', contactName: '', customerId: '', paymentMethod: 'boleto', recurrence: 'none' as NonNullable<Transaction['recurrence']>, recurrenceCount: 12 });
   async function load() { const query = `?${filterType !== 'all' ? `type=${filterType}&` : ''}${filterStatus !== 'all' ? `status=${filterStatus}` : ''}`; const [transactionData, accountData, centerData, customerData] = await Promise.all([request<Transaction[]>(`/transactions${query}`), request<AccountPlan[]>('/account-plans'), request<CostCenter[]>('/cost-centers'), request<Customer[]>('/customers')]); setTransactions(transactionData); setAccounts(accountData); setCenters(centerData); setCustomers(customerData); }
   useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : 'Erro ao carregar financeiro.')); }, [filterType, filterStatus]);
   async function save(e: React.FormEvent) { e.preventDefault(); setBusy(true); setError(''); try { await request(editingTransactionId ? `/transactions/${editingTransactionId}` : '/transactions', { method: editingTransactionId ? 'PUT' : 'POST', body: JSON.stringify({ ...form, amountCents: Math.round(Number(form.amount) * 100) }) }); setOpen(false); setEditingTransactionId(null); setForm({ type: 'payable', description: '', amount: '', dueDate: new Date().toISOString().slice(0, 10), notes: '', accountId: '', costCenterId: '', contactName: '', customerId: '', paymentMethod: 'boleto', recurrence: 'none', recurrenceCount: 12 }); await load(); } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível salvar.'); } finally { setBusy(false); } }
-  async function readBoleto(file: File) { if (boletoReading) return; setBoletoReading(true); setError(''); try { const body = new FormData(); body.append('file', file, file.name); const data = await request<{ description?: string; amount?: number | null; dueDate?: string | null }>('/transactions/read-boleto', { method: 'POST', body }); setForm(current => ({ ...current, description: data.description || current.description, amount: data.amount != null ? String(data.amount) : current.amount, dueDate: data.dueDate || current.dueDate })); } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível interpretar o boleto.'); } finally { setBoletoReading(false); } }
+  function createNormalizedImageFile(file: File): Promise<{ file: File; originalSize: number; compressedSize: number; mimeType: string }> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        if (!e.target?.result) return reject(new Error('Não foi possível ler o arquivo.'));
+        const img = new Image();
+        img.onload = async () => {
+          try {
+            let width = img.width;
+            let height = img.height;
+            const maxDimension = 2000;
+            if (width > height) {
+              if (width > maxDimension) {
+                height = (height / width) * maxDimension;
+                width = maxDimension;
+              }
+            } else {
+              if (height > maxDimension) {
+                width = (width / height) * maxDimension;
+                height = maxDimension;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return reject(new Error('Não foi possível obter contexto do canvas.'));
+            ctx.clearRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            const quality = 0.85;
+            const mimeType = 'image/jpeg';
+            canvas.toBlob((blob) => {
+              if (!blob) return reject(new Error('Falha ao gerar blob da imagem.'));
+              const originalSize = file.size;
+              const compressedSize = blob.size;
+              const normalizedName = file.name.replace(/\.[^ .]+$/, '') + '.jpg';
+              const normalizedFile: File = new File([blob], normalizedName, { type: mimeType });
+              resolve({ file: normalizedFile, originalSize, compressedSize, mimeType });
+            }, mimeType, quality);
+          } catch (err) { reject(err); }
+        };
+        img.onerror = (err) => reject(new Error(`Erro ao carregar imagem: ${err}`));
+        img.src = e.target.result as string;
+      };
+      reader.onerror = (err) => reject(new Error(`Erro ao ler arquivo: ${err}`));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function readBoleto(file: File) { if (boletoReading) return; setBoletoReading(true); setError(''); setLastBoletoDiagnostic(null); try { let processedFile = file; let originalName = file.name; let originalMime = file.type; let originalSize = file.size; let mimeTypeDetected = originalMime; if (!file.type || !file.type.startsWith('image/')) { const ext = file.name.replace(/.*\.([^.]+)$/, '$1').toLowerCase(); if (['heic','heif','jpeg','jpg','png','webp'].includes(ext)) { mimeTypeDetected = `image/${ext === 'jpeg' ? 'jpeg' : ext === 'heic' || ext === 'heif' ? 'jpeg' : ext}`; } else { mimeTypeDetected = 'application/pdf'; } } if (file.type && file.type.startsWith('image/') && file.size > 1024 * 1024) { const normalized = await createNormalizedImageFile(file); processedFile = normalized.file; originalSize = normalized.originalSize; originalName = normalized.file.name; mimeTypeDetected = normalized.mimeType; } const body = new FormData(); body.append('file', processedFile, processedFile.name); const data = await request<{ description?: string; amount?: number | null; dueDate?: string | null }>('/transactions/read-boleto', { method: 'POST', body }); setForm(current => ({ ...current, description: data.description || current.description, amount: data.amount != null ? String(data.amount) : current.amount, dueDate: data.dueDate || current.dueDate })); setLastBoletoDiagnostic(`SUCESSO: original=${originalName}(${formatBytes(originalSize)}), processado=${processedFile.name}(${formatBytes(processedFile.size)}), MIME=${mimeTypeDetected}`); } catch (e) { const err = e instanceof Error ? e : new Error('Erro desconhecido'); const msg = err.message || 'Erro inesperado'; setLastBoletoDiagnostic(`FALHA: ${msg}`); setError(`Não foi possível interpretar o boleto: ${msg}`); } finally { setBoletoReading(false); } }
   function handleBoletoFile(e: React.ChangeEvent<HTMLInputElement>) { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (file) void readBoleto(file); }
   async function pay(e: React.FormEvent) { e.preventDefault(); if (!selectedTransaction) return; setBusy(true); setError(''); try { await request(`/transactions/${selectedTransaction._id}/pay`, { method: 'POST', body: JSON.stringify({ paymentMethod: settlementPayment }) }); setSelectedTransaction(null); await load(); } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível baixar o lançamento.'); } finally { setBusy(false); } }
   function editTransaction(transaction: Transaction) { setEditingTransactionId(transaction._id); setForm({ type: transaction.type, description: transaction.description, amount: (transaction.amountCents / 100).toFixed(2), dueDate: new Date(transaction.dueDate).toISOString().slice(0, 10), notes: transaction.notes ?? '', accountId: transaction.accountId ?? '', costCenterId: transaction.costCenterId ?? '', contactName: transaction.contactName ?? '', customerId: transaction.customerId ?? '', paymentMethod: transaction.paymentMethod ?? 'other', recurrence: transaction.recurrence ?? 'none', recurrenceCount: transaction.recurrenceCount ?? 12 }); setError(''); setOpen(true); }
@@ -345,7 +402,7 @@ function FinancePage() {
     </section>
     {open && <div className="modal-backdrop"><form className="modal-card" onSubmit={save}>
       <div className="modal-header"><div><p className="eyebrow">{editingTransactionId ? 'EDITAR LANÇAMENTO' : 'NOVO LANÇAMENTO'}</p><h3>{editingTransactionId ? 'Editar conta' : 'Registrar conta'}</h3></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => { setOpen(false); setEditingTransactionId(null); }}><X /></button></div>
-      {!editingTransactionId && <div className="boleto-reader" aria-busy={boletoReading}><div><strong>Ler boleto com IA</strong><small>Escolha uma foto ou PDF para preencher os dados automaticamente.</small>{boletoReading && <small role="status">Interpretando boleto...</small>}</div><label className="upload-button">Tirar foto<input type="file" accept="image/*" capture="environment" disabled={boletoReading} onChange={handleBoletoFile} /></label><label className="upload-button">Escolher imagem ou PDF<input type="file" accept="image/*,application/pdf,.pdf" disabled={boletoReading} onChange={handleBoletoFile} /></label></div>}
+      {!editingTransactionId && <div className="boleto-reader" aria-busy={boletoReading}><div><strong>Ler boleto com IA</strong><small>Escolha uma foto ou PDF para preencher os dados automaticamente.</small>{boletoReading && <small role="status">Interpretando boleto...</small>}<small className="diagnostic" title={lastBoletoDiagnostic || ''}>{lastBoletoDiagnostic || ''}</small></div><label className="upload-button">Tirar foto<input type="file" accept="image/*" capture="environment" disabled={boletoReading} onChange={handleBoletoFile} /></label><label className="upload-button">Escolher imagem ou PDF<input type="file" accept="image/*,application/pdf,.pdf" disabled={boletoReading} onChange={handleBoletoFile} /></label></div>}
       <div className="form-grid">
         <label>Tipo<select value={form.type} onChange={e => setForm({ ...form, type: e.target.value as Transaction['type'] })}><option value="payable">A pagar</option><option value="receivable">A receber</option></select></label>
         <label>Valor<input type="number" min="0.01" step="0.01" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} required /></label>
