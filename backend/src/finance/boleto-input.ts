@@ -1,4 +1,4 @@
-const MAX_BOLETO_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+export const MAX_BOLETO_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const BOLETO_PROMPT =
   'Leia este boleto brasileiro. Extraia somente os dados visíveis, não invente valores. Retorne JSON conforme o schema: descrição do beneficiário, valor em reais, vencimento ISO YYYY-MM-DD, linha digitável e confiança de 0 a 1. Se um campo não estiver legível, use string vazia ou null.';
 
@@ -19,6 +19,28 @@ type GeminiBoletoResponse = {
   }[];
   promptFeedback?: { blockReason?: string };
 };
+
+export function createBoletoFileDataUrl(file: {
+  mimeType: string;
+  name: string;
+  buffer: Buffer;
+}): string {
+  if (file.buffer.byteLength > MAX_BOLETO_FILE_SIZE_BYTES) {
+    throw new RangeError('O arquivo deve ter no máximo 10 MB.');
+  }
+
+  const mimeType =
+    file.mimeType === 'application/pdf' || /\.pdf$/i.test(file.name)
+      ? 'application/pdf'
+      : file.mimeType;
+  if (mimeType !== 'application/pdf' && !mimeType.startsWith('image/')) {
+    throw new RangeError('Envie uma foto, imagem ou PDF válido do boleto.');
+  }
+
+  const dataUrl = `data:${mimeType};base64,${file.buffer.toString('base64')}`;
+  parseBoletoFileData(dataUrl);
+  return dataUrl;
+}
 
 export function parseBoletoFileData(fileDataUrl: unknown): BoletoFileData {
   if (typeof fileDataUrl !== 'string') {

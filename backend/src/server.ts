@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import multer from 'multer';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
@@ -28,8 +29,10 @@ import {
   splitSalePayment,
 } from './finance/installments.js';
 import {
+  createBoletoFileDataUrl,
   createBoletoInputContent,
   createGeminiBoletoRequest,
+  MAX_BOLETO_FILE_SIZE_BYTES,
   parseGeminiBoletoResponse,
 } from './finance/boleto-input.js';
 import { Sale } from './models/Sale.js';
@@ -46,6 +49,28 @@ const secret = process.env.JWT_SECRET ?? 'development-secret';
 app.use(cors());
 app.use('/api/transactions/read-boleto', express.json({ limit: '14mb' }));
 app.use(express.json({ limit: '2mb' }));
+const boletoFileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_BOLETO_FILE_SIZE_BYTES, files: 1, fields: 0 },
+}).single('file');
+const parseBoletoUpload: express.RequestHandler = (req, res, next) => {
+  boletoFileUpload(req, res, (error) => {
+    if (!error) {
+      next();
+      return;
+    }
+    if (error instanceof multer.MulterError) {
+      const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+      res.status(tooLarge ? 413 : 400).json({
+        message: tooLarge
+          ? 'O arquivo deve ter no máximo 10 MB.'
+          : 'Envie somente uma foto ou PDF do boleto.',
+      });
+      return;
+    }
+    next(error);
+  });
+};
 const encryptionKey = crypto.createHash('sha256').update(secret).digest();
 function encryptSecret(value: string) {
   const iv = crypto.randomBytes(12);
@@ -532,7 +557,7 @@ app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => {
         .status(404)
         .json({ message: 'Lançamento não encontrado ou já baixado.' });
 });
-app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
+app.post('/api/transactions/read-boleto', requireAuth, parseBoletoUpload, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const settings = await CompanySettings.findOne({ ownerId })
     .select('openAiApiKeyEncrypted geminiApiKeyEncrypted aiProvider')
@@ -545,10 +570,17 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
     fileDataUrl?: string;
     imageDataUrl?: string;
   };
-  const boletoDataUrl = fileDataUrl ?? imageDataUrl;
+  let boletoDataUrl: unknown;
   let boletoInputContent: ReturnType<typeof createBoletoInputContent> | undefined;
   let geminiRequest: ReturnType<typeof createGeminiBoletoRequest> | undefined;
   try {
+    boletoDataUrl = req.file
+      ? createBoletoFileDataUrl({
+          mimeType: req.file.mimetype,
+          name: req.file.originalname,
+          buffer: req.file.buffer,
+        })
+      : fileDataUrl ?? imageDataUrl;
     if (provider === 'gemini') {
       geminiRequest = createGeminiBoletoRequest(boletoDataUrl);
     } else {

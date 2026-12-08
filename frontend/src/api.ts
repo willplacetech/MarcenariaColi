@@ -16,7 +16,12 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   }
 
   const token = localStorage.getItem('marcenaria_token');
-  const response = await fetch(`${API_URL}${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers } });
+  const headers = new Headers(token ? { Authorization: `Bearer ${token}` } : {});
+  new Headers(options.headers).forEach((value, key) => headers.set(key, value));
+  if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const response = await fetch(`${API_URL}${path}`, { ...options, headers });
   const responseText = await response.text();
   let body: unknown;
   try {

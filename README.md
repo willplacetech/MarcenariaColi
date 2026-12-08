@@ -10,7 +10,7 @@ MVP em React + TypeScript + Vite, com API Express + TypeScript e MongoDB/Mongoos
 4. Execute `npm run dev`.
 5. Acesse `http://localhost:5173` e crie o primeiro usuário.
 
-Em **Configurações > Integração com IA**, selecione OpenAI ou Google Gemini e informe a chave correspondente. As chaves são armazenadas criptografadas no backend. Como alternativa, configure `OPENAI_API_KEY` ou `GEMINI_API_KEY` somente no ambiente do backend. A leitura de boletos aceita imagens e PDFs de até 10 MB; fotos são redimensionadas e compactadas no dispositivo antes do envio para reduzir o uso de memória. Confira os dados extraídos antes de salvar o lançamento.
+Em **Configurações > Integração com IA**, selecione OpenAI ou Google Gemini e informe a chave correspondente. As chaves são armazenadas criptografadas no backend. Como alternativa, configure `OPENAI_API_KEY` ou `GEMINI_API_KEY` somente no ambiente do backend. A leitura de boletos aceita imagens e PDFs de até 10 MB; o arquivo é enviado como multipart, sem conversão para Base64 no navegador, para reduzir o uso de memória no celular. Confira os dados extraídos antes de salvar o lançamento.
 
 ## Deploy no Render
 

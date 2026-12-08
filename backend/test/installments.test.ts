@@ -6,8 +6,10 @@ import {
   splitSalePayment,
 } from '../src/finance/installments.js';
 import {
+  createBoletoFileDataUrl,
   createBoletoInputContent,
   createGeminiBoletoRequest,
+  MAX_BOLETO_FILE_SIZE_BYTES,
   parseGeminiBoletoResponse,
 } from '../src/finance/boleto-input.js';
 
@@ -107,6 +109,41 @@ test('retains the OpenAI PDF content format and rejects unsupported boleto data'
     },
   );
   assert.throws(() => createGeminiBoletoRequest('data:text/plain;base64,SGVsbG8='), RangeError);
+});
+
+test('converts bounded multipart boleto files on the backend', () => {
+  assert.equal(
+    createBoletoFileDataUrl({
+      mimeType: 'image/jpeg',
+      name: 'boleto.jpg',
+      buffer: Buffer.from('image'),
+    }),
+    'data:image/jpeg;base64,aW1hZ2U=',
+  );
+  assert.equal(
+    createBoletoFileDataUrl({
+      mimeType: 'application/pdf',
+      name: 'boleto.pdf',
+      buffer: Buffer.from('%PDF'),
+    }),
+    'data:application/pdf;base64,JVBERg==',
+  );
+  assert.throws(
+    () => createBoletoFileDataUrl({
+      mimeType: 'image/jpeg',
+      name: 'boleto.jpg',
+      buffer: Buffer.alloc(MAX_BOLETO_FILE_SIZE_BYTES + 1),
+    }),
+    /10 MB/,
+  );
+  assert.throws(
+    () => createBoletoFileDataUrl({
+      mimeType: 'text/plain',
+      name: 'boleto.txt',
+      buffer: Buffer.from('not a boleto image'),
+    }),
+    RangeError,
+  );
 });
 
 test('creates complete monthly fixed account schedules', () => {
