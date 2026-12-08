@@ -40,6 +40,8 @@
 .ai-settings form{display:grid;gap:10px}.settings-help{font-size:11px;color:#8e8175}.ai-save-bar{margin-top:6px}.ai-save-bar .primary{font-size:11px;padding:9px 12px}
 .finance-filters{display:flex;gap:10px;margin:0 0 15px}.finance-filters select{border:1px solid #e1ded9;border-radius:7px;background:#fff;padding:10px;font:inherit;font-size:12px}
 .billing-summary{display:grid;gap:5px;background:#f8f4ef;border-radius:8px;padding:13px;margin-bottom:16px;font-size:12px}.billing-summary span,.billing-totals{color:#847a70}.billing-totals{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #e8e3dc;margin-top:16px;padding-top:14px;font-size:12px}.billing-totals strong{color:#3f8059}
+.finance-catalogs{margin:15px 0}.finance-catalog-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.finance-catalog{min-width:0}.finance-catalog-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.finance-catalog-heading h4{margin:0;font-size:13px}.finance-catalog-row{display:flex;align-items:center;gap:6px;border-bottom:1px solid #f0eee9;padding:9px 0}.finance-catalog-row>div{flex:1;min-width:0}.finance-catalog-row strong,.finance-catalog-row small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.finance-catalog-row strong{font-size:11px}.finance-catalog-row small,.catalog-empty{margin:4px 0 0;color:#918a82;font-size:10px}.finance-catalog-row .icon-button{flex-shrink:0;padding:5px}
+@media(max-width:700px){.finance-catalog-grid{grid-template-columns:1fr;gap:20px}.finance-catalogs .section-title{margin-bottom:16px}}
 .environment-editor{border:1px solid #e8e3dc;border-radius:10px;padding:14px;margin:12px 0;background:#fcfbf9}.environment-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.environment-name{display:block;border:0;border-bottom:1px solid #d8cfc5;background:transparent;padding:5px 0;font:inherit;font-size:15px;font-weight:750;color:#4b3d31;outline:none}.add-item-button{margin-top:10px;padding:0;font-size:11px}
 .item-remove-button{padding:6px;flex:0 0 auto}.quote-item-row .item-remove-button{margin-left:2px}
 .auth-logo{width:180px;height:100px;object-fit:contain;object-position:left center;margin-bottom:35px}
@@ -92,6 +94,14 @@
 .event-description small{color:#999;font-size:10px}
 .event-value{font-size:11px;white-space:nowrap}
 .receivable-event .event-value{color:#4d946b}.payable-event .event-value{color:#bf7c36}
+.calendar-day-dialog{width:min(560px,100%);min-width:0}
+.calendar-day-dialog .modal-header{gap:12px}
+.calendar-day-dialog .modal-header>div{min-width:0}
+.calendar-day-dialog .modal-header h3{overflow-wrap:anywhere;text-transform:capitalize}
+.calendar-day-events{display:grid;max-height:min(56vh,480px);overflow-y:auto}
+.calendar-day-dialog .calendar-event{min-width:0}
+.calendar-day-dialog .event-description strong{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
+.calendar-day-dialog .modal-actions{flex-wrap:wrap}
 .appointment-modal{width:min(620px,100%)}
 .appointment-modal .page-subtitle{margin-top:6px}
 .appointment-modal .modal-header{margin-bottom:18px}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { request } from './api';
 
@@ -34,9 +34,12 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [form, setForm] = useState<AppointmentForm | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [dayDetailsOpen, setDayDetailsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const dayDetailsRef = useRef<HTMLElement | null>(null);
+  const dayTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const monthKey = `${month.getFullYear()}-${month.getMonth()}`;
   const visibleMonths = Array.from({ length: 3 }, (_, index) => new Date(month.getFullYear(), month.getMonth() + index, 1));
@@ -70,6 +73,48 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
     });
     return () => { active = false; };
   }, [monthKey, refresh]);
+  useEffect(() => {
+    if (!dayDetailsOpen) return;
+    const dialog = dayDetailsRef.current;
+    if (!dialog) return;
+    const activeDialog: HTMLElement = dialog;
+
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusable = () => Array.from(activeDialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    ));
+    activeDialog.querySelector<HTMLButtonElement>('[data-close-day-details]')?.focus();
+
+    function handleDialogKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setDayDetailsOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const items = focusable();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!activeDialog.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener('keydown', handleDialogKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleDialogKeyDown);
+      (dayTriggerRef.current ?? previousFocus)?.focus();
+    };
+  }, [dayDetailsOpen]);
 
   const daysByMonth = visibleMonths.map((visibleMonth) => {
     const monthStartOffset = visibleMonth.getDay();
@@ -125,6 +170,7 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
     if (!confirm(`Excluir o agendamento "${appointment.title}"?`)) return;
     try {
       await request<void>(`/appointments/${appointment._id}`, { method: 'DELETE' });
+      setDayDetailsOpen(false);
       setRefresh((value) => value + 1);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Não foi possível excluir o agendamento.');
@@ -145,6 +191,15 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
       receivable: dayTransactions.filter((item) => item.type === 'receivable').length,
       payable: dayTransactions.filter((item) => item.type === 'payable').length,
     };
+  }
+
+  function showDayDetails(key: string, trigger: HTMLButtonElement) {
+    setSelectedDay(key);
+    const dayAppointments = (appointmentsByDay.get(key) ?? []).filter((item) => filter === 'all' || filter === 'appointments');
+    const dayTransactions = (transactionsByDay.get(key) ?? []).filter((item) => filter === 'all' || filter === item.type);
+    if (dayAppointments.length + dayTransactions.length === 0) return;
+    dayTriggerRef.current = trigger;
+    setDayDetailsOpen(true);
   }
 
   const selectedDateLabel = parseLocalDate(selectedDay).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -182,7 +237,7 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
                   const countText = [counts.appointments && `${counts.appointments} agendamentos`, counts.receivable && `${counts.receivable} contas a receber`, counts.payable && `${counts.payable} contas a pagar`].filter(Boolean).join(', ');
                   const isToday = key === dateKey(new Date());
                   return (
-                    <button key={key} type="button" role="gridcell" className={`calendar-day${inMonth ? '' : ' outside'}${key === selectedDay ? ' selected' : ''}${isToday ? ' today' : ''}`} aria-label={`${date.toLocaleDateString('pt-BR')}${countText ? `: ${countText}` : ', sem eventos'}`} aria-selected={key === selectedDay} onClick={() => setSelectedDay(key)}>
+                    <button key={key} type="button" role="gridcell" className={`calendar-day${inMonth ? '' : ' outside'}${key === selectedDay ? ' selected' : ''}${isToday ? ' today' : ''}`} aria-label={`${date.toLocaleDateString('pt-BR')}${countText ? `: ${countText}` : ', sem eventos'}`} aria-selected={key === selectedDay} onClick={(event) => showDayDetails(key, event.currentTarget)}>
                       <span className="calendar-day-number">{date.getDate()}</span>
                       <span className="calendar-dots" aria-hidden="true">
                         {counts.appointments > 0 && <i className="appointment-dot" />}
@@ -197,31 +252,42 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
           );
         })}
       </div>
-      <div className="calendar-agenda" aria-live="polite">
-        <div className="calendar-agenda-heading">
-          <div><h4>{selectedDateLabel}</h4><p>{selectedAppointments.length + selectedTransactions.length ? `${selectedAppointments.length + selectedTransactions.length} evento(s)` : 'Nenhum evento neste dia'}</p></div>
-          <button className="secondary calendar-add-small" type="button" onClick={() => startAppointment()}><Plus size={14} /> Agendar</button>
+      {dayDetailsOpen && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDayDetailsOpen(false); }}>
+          <section className="modal-card calendar-day-dialog" role="dialog" aria-modal="true" aria-labelledby="calendar-day-title" ref={dayDetailsRef}>
+            <div className="modal-header">
+              <div><p className="eyebrow">COMPROMISSOS DO DIA</p><h3 id="calendar-day-title">{selectedDateLabel}</h3><p className="page-subtitle">{selectedAppointments.length + selectedTransactions.length} evento(s)</p></div>
+              <button type="button" className="icon-button" aria-label="Fechar compromissos do dia" data-close-day-details onClick={() => setDayDetailsOpen(false)}><X size={19} /></button>
+            </div>
+            <div className="calendar-day-events" aria-live="polite">
+              {error && <p className="error" role="alert">{error}</p>}
+              {selectedAppointments.map((item) => (
+                <div className="calendar-event appointment-event" key={`appointment-${item._id}`}>
+                  <span className="event-time"><Clock size={13} />{new Date(item.scheduledAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <div className="event-description"><strong>{item.title}</strong><small>{item.customerName}{item.status !== 'scheduled' ? ` · ${item.status === 'completed' ? 'Concluído' : 'Cancelado'}` : ''}</small></div>
+                  <button type="button" className="icon-button" aria-label={`Editar ${item.title}`} onClick={() => { setDayDetailsOpen(false); startAppointment(item); }}><Pencil size={15} /></button>
+                  <button type="button" className="icon-button danger" aria-label={`Excluir ${item.title}`} onClick={() => deleteAppointment(item)}><Trash2 size={15} /></button>
+                </div>
+              ))}
+              {selectedTransactions.map((item) => (
+                <div className={`calendar-event ${item.type}-event`} key={`${item.type}-${item._id}`}>
+                  <span className="event-time">{item.type === 'receivable' ? 'A receber' : 'A pagar'}</span>
+                  <div className="event-description"><strong>{item.description}</strong><small>{item.contactName || (item.type === 'receivable' ? 'Cliente' : 'Fornecedor')}</small></div>
+                  <strong className="event-value">{money(item.amountCents)}</strong>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="secondary" onClick={() => setDayDetailsOpen(false)}>Fechar</button>
+              <button type="button" className="primary" onClick={() => { setDayDetailsOpen(false); startAppointment(); }}><Plus size={15} /> Agendar neste dia</button>
+            </div>
+          </section>
         </div>
-        {selectedAppointments.map((item) => (
-          <div className="calendar-event appointment-event" key={`appointment-${item._id}`}>
-            <span className="event-time"><Clock size={13} />{new Date(item.scheduledAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
-            <div className="event-description"><strong>{item.title}</strong><small>{item.customerName}{item.status !== 'scheduled' ? ` · ${item.status === 'completed' ? 'Concluído' : 'Cancelado'}` : ''}</small></div>
-            <button type="button" className="icon-button" aria-label={`Editar ${item.title}`} onClick={() => startAppointment(item)}><Pencil size={15} /></button>
-            <button type="button" className="icon-button danger" aria-label={`Excluir ${item.title}`} onClick={() => deleteAppointment(item)}><Trash2 size={15} /></button>
-          </div>
-        ))}
-        {selectedTransactions.map((item) => (
-          <div className={`calendar-event ${item.type}-event`} key={`${item.type}-${item._id}`}>
-            <span className="event-time">{item.type === 'receivable' ? 'A receber' : 'A pagar'}</span>
-            <div className="event-description"><strong>{item.description}</strong><small>{item.contactName || (item.type === 'receivable' ? 'Cliente' : 'Fornecedor')}</small></div>
-            <strong className="event-value">{money(item.amountCents)}</strong>
-          </div>
-        ))}
-      </div>
+      )}
       {form && (
         <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setForm(null); setEditingId(null); } }}>
           <section className="modal-card appointment-modal" role="dialog" aria-modal="true" aria-labelledby="appointment-form-title">
-            <div className="modal-header"><div><h3 id="appointment-form-title">{editingId ? 'Editar agendamento' : 'Agendar cliente'}</h3><p className="page-subtitle">Defina o cliente, horário e detalhes da visita.</p></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => { setForm(null); setEditingId(null); }}><X size={19} /></button></div>
+            <div className="modal-header"><div><h3 id="appointment-form-title">{editingId ? 'Editar agendamento' : 'Agendar cliente'}</h3><p className="page-subtitle">Defina o cliente, horário e detalhes da visita.</p></div><button type="button" className="icon-button" aria-label="Fechar" autoFocus onClick={() => { setForm(null); setEditingId(null); }}><X size={19} /></button></div>
             <form onSubmit={saveAppointment}>
               <div className="form-grid">
                 <label className="wide">Cliente<select required value={form.customerId} onChange={(event) => setForm({ ...form, customerId: event.target.value })}><option value="">Selecione um cliente</option>{customers.map((customer) => <option key={customer._id} value={customer._id}>{customer.name}</option>)}</select></label>

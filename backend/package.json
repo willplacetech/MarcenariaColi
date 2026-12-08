@@ -7,7 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx --test test/appointments.test.ts test/dashboard-forecast.test.ts test/installments.test.ts"
+    "test": "tsx --test test/appointments.test.ts test/dashboard-forecast.test.ts test/installments.test.ts test/transaction-input.test.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

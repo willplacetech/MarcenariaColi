@@ -12,6 +12,8 @@ MVP em React + TypeScript + Vite, com API Express + TypeScript e MongoDB/Mongoos
 
 Em **Configurações > Integração com IA**, selecione OpenAI ou Google Gemini e informe a chave correspondente. As chaves são armazenadas criptografadas no backend. Como alternativa, configure `OPENAI_API_KEY` ou `GEMINI_API_KEY` somente no ambiente do backend. A leitura de boletos aceita imagens e PDFs de até 10 MB; ao tirar a foto ou escolher um arquivo, a interpretação começa automaticamente. O arquivo é enviado como multipart, sem conversão para Base64 no navegador, para reduzir o uso de memória no celular. Confira os dados extraídos antes de salvar o lançamento.
 
+Clientes, agendamentos, orçamentos não aprovados, lançamentos financeiros em aberto, planos de contas e centros de custo podem ser gerenciados no sistema. Registros com histórico vinculado são protegidos: por exemplo, lançamentos pagos ou gerados por vendas e clientes usados em vendas não podem ser excluídos.
+
 ## Deploy no Render
 
 Crie os serviços pelo Blueprint deste repositório (`render.yaml`). No serviço da API, configure `MONGODB_URI` como variável secreta no painel do Render usando a URI do MongoDB Atlas; `MONGODB_DB` já é definido pelo Blueprint como `MarcenariaColi`. Não coloque credenciais no YAML ou no repositório. A API falha ao iniciar em produção se `MONGODB_URI` estiver ausente.

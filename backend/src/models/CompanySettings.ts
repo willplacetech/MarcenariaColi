@@ -21,6 +21,8 @@ export interface CompanySettingsDocument {
   openAiApiKeyEncrypted?: string;
   geminiApiKeyEncrypted?: string;
   aiProvider?: 'openai' | 'gemini';
+  accountPlansInitialized?: boolean;
+  costCentersInitialized?: boolean;
 }
 
 const companySettingsSchema = new Schema<CompanySettingsDocument>({
@@ -30,6 +32,8 @@ const companySettingsSchema = new Schema<CompanySettingsDocument>({
   defaultQuoteValidityDays: { type: Number, default: 10 }, generalNotes: String, logoDataUrl: String,
   openAiApiKeyEncrypted: String, geminiApiKeyEncrypted: String,
   aiProvider: { type: String, enum: ['openai', 'gemini'], default: 'openai' },
+  accountPlansInitialized: { type: Boolean, default: false },
+  costCentersInitialized: { type: Boolean, default: false },
 }, { timestamps: true });
 
 export const CompanySettings = model<CompanySettingsDocument>('CompanySettings', companySettingsSchema);
