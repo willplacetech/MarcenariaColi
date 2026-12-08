@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createInstallments, createRecurringInstallments } from '../src/finance/installments.js';
+import { createInstallments, createRecurringInstallments, splitSalePayment } from '../src/finance/installments.js';
+
+test('splits a sale total in half while preserving every cent', () => {
+  assert.deepEqual(splitSalePayment(10001), {
+    downPaymentCents: 5001,
+    balanceDueCents: 5000,
+  });
+  assert.throws(() => splitSalePayment(0), RangeError);
+  assert.throws(() => splitSalePayment(1), RangeError);
+  assert.throws(() => splitSalePayment(Number.MAX_SAFE_INTEGER + 1), RangeError);
+});
 
 test('divides saldo in exact cents and starts each installment on the same day', () => {
   const installments = createInstallments(1000, 3, new Date('2026-01-15T00:00:00.000Z'));

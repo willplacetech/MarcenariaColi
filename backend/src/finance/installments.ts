@@ -3,6 +3,23 @@ export interface Installment {
   dueDate: Date;
 }
 
+export interface SalePaymentSplit {
+  downPaymentCents: number;
+  balanceDueCents: number;
+}
+
+export function splitSalePayment(totalCents: number): SalePaymentSplit {
+  if (!Number.isSafeInteger(totalCents) || totalCents < 2) {
+    throw new RangeError('O total da venda deve ser de pelo menos dois centavos para dividir a entrada e o saldo.');
+  }
+
+  const downPaymentCents = Math.round(totalCents / 2);
+  return {
+    downPaymentCents,
+    balanceDueCents: totalCents - downPaymentCents,
+  };
+}
+
 export function createInstallments(amountCents: number, count: number, firstDueDate: Date): Installment[] {
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
     throw new RangeError('O valor parcelado deve ser um inteiro positivo em centavos.');

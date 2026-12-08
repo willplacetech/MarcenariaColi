@@ -39,12 +39,19 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
   const [refresh, setRefresh] = useState(0);
 
   const monthKey = `${month.getFullYear()}-${month.getMonth()}`;
+  const visibleMonths = Array.from({ length: 3 }, (_, index) => new Date(month.getFullYear(), month.getMonth() + index, 1));
+  const visibleRangeEnd = new Date(month.getFullYear(), month.getMonth() + 3, 1);
+  const firstMonthLabel = visibleMonths[0].toLocaleDateString('pt-BR', { month: 'long' });
+  const lastMonthLabel = visibleMonths[2].toLocaleDateString('pt-BR', { month: 'long' });
+  const monthRangeLabel = visibleMonths[0].getFullYear() === visibleMonths[2].getFullYear()
+    ? `${firstMonthLabel} a ${lastMonthLabel} de ${visibleMonths[2].getFullYear()}`
+    : `${firstMonthLabel} de ${visibleMonths[0].getFullYear()} a ${lastMonthLabel} de ${visibleMonths[2].getFullYear()}`;
   useEffect(() => {
     let active = true;
     const from = dateKey(month);
-    const to = dateKey(new Date(month.getFullYear(), month.getMonth() + 1, 0));
+    const to = dateKey(new Date(month.getFullYear(), month.getMonth() + 3, 0));
     const appointmentsFrom = dateKey(new Date(month.getFullYear(), month.getMonth(), 0));
-    const appointmentsTo = dateKey(new Date(month.getFullYear(), month.getMonth() + 1, 1));
+    const appointmentsTo = dateKey(new Date(month.getFullYear(), month.getMonth() + 3, 1));
     Promise.all([
       request<Appointment[]>(`/appointments?from=${appointmentsFrom}&to=${appointmentsTo}`),
       request<Transaction[]>(`/transactions?status=open&from=${from}&to=${to}`),
@@ -53,7 +60,7 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
       if (!active) return;
       setAppointments(appointmentData.filter((item) => {
         const scheduled = new Date(item.scheduledAt);
-        return scheduled.getFullYear() === month.getFullYear() && scheduled.getMonth() === month.getMonth();
+        return scheduled >= month && scheduled < visibleRangeEnd;
       }));
       setTransactions(transactionData);
       setCustomers(customerData);
@@ -64,11 +71,16 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
     return () => { active = false; };
   }, [monthKey, refresh]);
 
-  const monthStartOffset = new Date(month.getFullYear(), month.getMonth(), 1).getDay();
-  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const days = Array.from({ length: 42 }, (_, index) => {
-    const date = new Date(month.getFullYear(), month.getMonth(), index - monthStartOffset + 1);
-    return { date, key: dateKey(date), inMonth: date.getMonth() === month.getMonth() };
+  const daysByMonth = visibleMonths.map((visibleMonth) => {
+    const monthStartOffset = visibleMonth.getDay();
+    return Array.from({ length: 42 }, (_, index) => {
+      const date = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), index - monthStartOffset + 1);
+      return {
+        date,
+        key: dateKey(date),
+        inMonth: date.getFullYear() === visibleMonth.getFullYear() && date.getMonth() === visibleMonth.getMonth(),
+      };
+    });
   });
   const appointmentsByDay = new Map<string, Appointment[]>();
   const transactionsByDay = new Map<string, Transaction[]>();
@@ -135,7 +147,6 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
     };
   }
 
-  const monthLabel = month.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   const selectedDateLabel = parseLocalDate(selectedDay).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
 
   return (
@@ -143,14 +154,14 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
       <div className="calendar-header">
         <div>
           <div className="calendar-title-row"><CalendarDays size={18} aria-hidden="true" /><h3 id="calendar-title">Agenda e vencimentos</h3></div>
-          <p>Agendamentos e contas abertas do mês</p>
+          <p>Agendamentos e contas abertas nos próximos três meses</p>
         </div>
         <button className="primary calendar-add" type="button" onClick={() => startAppointment()}><Plus size={15} /> Agendar cliente</button>
       </div>
       <div className="calendar-controls">
         <div className="calendar-month">
           <button type="button" className="calendar-nav" aria-label="Mês anterior" onClick={() => changeMonth(-1)}><ChevronLeft size={17} /></button>
-          <strong aria-live="polite">{monthLabel}</strong>
+          <strong aria-live="polite">{monthRangeLabel}</strong>
           <button type="button" className="calendar-nav" aria-label="Próximo mês" onClick={() => changeMonth(1)}><ChevronRight size={17} /></button>
         </div>
         <div className="calendar-filters" aria-label="Filtrar calendário">
@@ -158,21 +169,31 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
         </div>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="calendar-weekdays" aria-hidden="true">{['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day) => <span key={day}>{day}</span>)}</div>
-      <div className="calendar-grid" role="grid" aria-label={`Calendário de ${monthLabel}`}>
-        {days.map(({ date, key, inMonth }) => {
-          const counts = countsForDay(key);
-          const countText = [counts.appointments && `${counts.appointments} agendamentos`, counts.receivable && `${counts.receivable} contas a receber`, counts.payable && `${counts.payable} contas a pagar`].filter(Boolean).join(', ');
-          const isToday = key === dateKey(new Date());
+      <div className="calendar-months">
+        {visibleMonths.map((visibleMonth, monthIndex) => {
+          const monthLabel = visibleMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
           return (
-            <button key={key} type="button" role="gridcell" className={`calendar-day${inMonth ? '' : ' outside'}${key === selectedDay ? ' selected' : ''}${isToday ? ' today' : ''}`} aria-label={`${date.toLocaleDateString('pt-BR')}${countText ? `: ${countText}` : ', sem eventos'}`} aria-selected={key === selectedDay} onClick={() => setSelectedDay(key)}>
-              <span className="calendar-day-number">{date.getDate()}</span>
-              <span className="calendar-dots" aria-hidden="true">
-                {counts.appointments > 0 && <i className="appointment-dot" />}
-                {counts.receivable > 0 && <i className="receivable-dot" />}
-                {counts.payable > 0 && <i className="payable-dot" />}
-              </span>
-            </button>
+            <section className="calendar-month-view" key={`${visibleMonth.getFullYear()}-${visibleMonth.getMonth()}`} aria-label={monthLabel}>
+              <h4>{monthLabel}</h4>
+              <div className="calendar-weekdays" aria-hidden="true">{['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day) => <span key={day}>{day}</span>)}</div>
+              <div className="calendar-grid" role="grid" aria-label={`Calendário de ${monthLabel}`}>
+                {daysByMonth[monthIndex].map(({ date, key, inMonth }) => {
+                  const counts = countsForDay(key);
+                  const countText = [counts.appointments && `${counts.appointments} agendamentos`, counts.receivable && `${counts.receivable} contas a receber`, counts.payable && `${counts.payable} contas a pagar`].filter(Boolean).join(', ');
+                  const isToday = key === dateKey(new Date());
+                  return (
+                    <button key={key} type="button" role="gridcell" className={`calendar-day${inMonth ? '' : ' outside'}${key === selectedDay ? ' selected' : ''}${isToday ? ' today' : ''}`} aria-label={`${date.toLocaleDateString('pt-BR')}${countText ? `: ${countText}` : ', sem eventos'}`} aria-selected={key === selectedDay} onClick={() => setSelectedDay(key)}>
+                      <span className="calendar-day-number">{date.getDate()}</span>
+                      <span className="calendar-dots" aria-hidden="true">
+                        {counts.appointments > 0 && <i className="appointment-dot" />}
+                        {counts.receivable > 0 && <i className="receivable-dot" />}
+                        {counts.payable > 0 && <i className="payable-dot" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           );
         })}
       </div>

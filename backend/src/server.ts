@@ -13,7 +13,7 @@ import { Appointment } from './models/Appointment.js';
 import { parseAppointmentInput, parseDateRange } from './appointments/validation.js';
 import { buildForecastSeries, type ForecastAggregateRow } from './dashboard/forecast.js';
 import { buildMonthlyCashFlowSeries, type MonthlyCashFlowAggregateRow } from './dashboard/monthly-cash-flow.js';
-import { createInstallments, createRecurringInstallments } from './finance/installments.js';
+import { createInstallments, createRecurringInstallments, splitSalePayment } from './finance/installments.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
@@ -243,7 +243,7 @@ app.get('/api/sales', requireAuth, async (req, res) => { const ownerId = (req as
 app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
   try {
     const ownerId = (req as any).userId as string;
-    const { paymentMethod, downPaymentCents = 0, dueDate, installmentCount = 1 } = req.body as {
+    const { paymentMethod, downPaymentCents, dueDate, installmentCount = 1 } = req.body as {
       paymentMethod?: string;
       downPaymentCents?: number;
       dueDate?: string;
@@ -252,20 +252,28 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
     const sale = await Sale.findOne({ _id: req.params.id, ownerId, status: 'pending_billing' });
     if (!sale) return res.status(409).json({ message: 'Venda não encontrada ou já faturada.' });
 
-    const advance = Math.max(0, Math.min(Number(downPaymentCents) || 0, sale.totalCents));
-    const balance = sale.totalCents - advance;
+    let paymentSplit: ReturnType<typeof splitSalePayment>;
+    try {
+      paymentSplit = splitSalePayment(sale.totalCents);
+    } catch (error) {
+      if (error instanceof RangeError) return res.status(400).json({ message: error.message });
+      throw error;
+    }
+    if (downPaymentCents !== undefined && Number(downPaymentCents) !== paymentSplit.downPaymentCents) {
+      return res.status(400).json({ message: 'A entrada deve corresponder a 50% do total da venda.' });
+    }
     const parsedInstallmentCount = Number(installmentCount);
     if (!Number.isInteger(parsedInstallmentCount) || parsedInstallmentCount < 1 || parsedInstallmentCount > 120) {
       return res.status(400).json({ message: 'A quantidade de parcelas deve estar entre 1 e 120.' });
     }
 
-    const firstDueDate = dueDate ? new Date(`${dueDate}T00:00:00.000Z`) : new Date();
-    if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(firstDueDate.getTime()) || firstDueDate.toISOString().slice(0, 10) !== dueDate)) {
-      return res.status(400).json({ message: 'Informe uma data válida para a primeira parcela.' });
+    const firstDueDate = typeof dueDate === 'string' ? new Date(`${dueDate}T00:00:00.000Z`) : new Date(Number.NaN);
+    if (typeof dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(firstDueDate.getTime()) || firstDueDate.toISOString().slice(0, 10) !== dueDate) {
+      return res.status(400).json({ message: 'Informe uma data válida para o pagamento do saldo.' });
     }
     let installments: ReturnType<typeof createInstallments> = [];
     try {
-      installments = balance > 0 ? createInstallments(balance, parsedInstallmentCount, firstDueDate) : [];
+      installments = createInstallments(paymentSplit.balanceDueCents, parsedInstallmentCount, firstDueDate);
     } catch (error) {
       if (error instanceof RangeError) return res.status(400).json({ message: error.message });
       throw error;
@@ -273,23 +281,21 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
 
     const incomeAccount = await AccountPlan.findOne({ ownerId, active: true, nature: 'income' }).sort({ code: 1 }).lean();
     const transactionIds: string[] = [];
-    if (advance > 0) {
-      const received = await Transaction.create({
-        ownerId,
-        type: 'receivable',
-        description: `Adiantamento venda #${sale.quoteNumber} - ${sale.customerName}`,
-        amountCents: advance,
-        dueDate: new Date(),
-        status: 'paid',
-        paidAt: new Date(),
-        accountId: incomeAccount?._id.toString(),
-        customerId: sale.customerId,
-        contactName: sale.customerName,
-        paymentMethod,
-        notes: 'Recebimento de adiantamento no faturamento.',
-      });
-      transactionIds.push(received.id);
-    }
+    const entryDueDate = new Date();
+    const entryTransaction = await Transaction.create({
+      ownerId,
+      type: 'receivable',
+      description: `Entrada 50% venda #${sale.quoteNumber} - ${sale.customerName}`,
+      amountCents: paymentSplit.downPaymentCents,
+      dueDate: entryDueDate,
+      status: 'open',
+      accountId: incomeAccount?._id.toString(),
+      customerId: sale.customerId,
+      contactName: sale.customerName,
+      paymentMethod,
+      notes: 'Entrada de 50% lançada no faturamento da venda, com vencimento na data do faturamento.',
+    });
+    transactionIds.push(entryTransaction.id);
     if (installments.length) {
       const pendingTransactions = await Transaction.insertMany(installments.map((installment, index) => ({
         ownerId,
@@ -310,8 +316,8 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
     sale.status = 'billed';
     sale.billedAt = new Date();
     sale.paymentMethod = paymentMethod;
-    sale.downPaymentCents = advance;
-    sale.balanceDueCents = balance;
+    sale.downPaymentCents = paymentSplit.downPaymentCents;
+    sale.balanceDueCents = paymentSplit.balanceDueCents;
     sale.dueDate = installments[0]?.dueDate;
     sale.installmentCount = installments.length;
     sale.transactionIds = transactionIds;

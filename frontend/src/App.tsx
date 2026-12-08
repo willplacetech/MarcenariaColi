@@ -208,7 +208,7 @@ function QuotesPage() {
   return <main className="content">
     <section className="page-toolbar"><div><p className="eyebrow">PROPOSTAS COMERCIAIS</p><h2>Orcamentos</h2><p className="page-subtitle">Crie propostas detalhadas para seus clientes.</p></div><button className="primary" type="button" onClick={reset}><Plus size={18} /> Novo orcamento</button></section>
     {error && <div className="error" role="alert">{error}</div>}
-    <section className="quote-list">{quotes.length ? quotes.map((quote) => <article className="quote-card" key={quote._id}><div className="quote-number">#{quote.number}</div><div className="quote-info"><strong>{quote.customerName}</strong><small>{quote.projectDescription || 'Sem descricao do projeto'}{quote.city || quote.state ? ` | ${[quote.city, quote.state].filter(Boolean).join(', ')}` : ''}{quote.deliveryTime ? ` | Entrega: ${quote.deliveryTime}` : ''}</small></div><span className={`status-pill ${quote.status}`}>{quote.status === 'draft' ? 'Rascunho' : quote.status === 'pending' ? 'Pendente' : quote.status === 'approved' ? 'Aprovado' : quote.status}</span><strong className="quote-value">{money(quote.finalCents / 100)}</strong>{['draft', 'pending'].includes(quote.status) && <><button type="button" className="approve-button" onClick={() => approve(quote)}>Aprovar</button><button type="button" className="icon-button" aria-label={`Editar orcamento ${quote.number}`} onClick={() => editQuote(quote)}><Pencil size={17} /></button></> }<button type="button" className="icon-button" aria-label={`Enviar orcamento ${quote.number} pelo WhatsApp`} onClick={() => openWhatsApp(quote)}><Send size={18} /></button><button type="button" className="icon-button" aria-label={`Imprimir orcamento ${quote.number}`} onClick={() => printQuote(quote)}><FileText size={18} /></button></article>) : <div className="empty-list"><FileText size={30} /><strong>Nenhum orcamento criado</strong><p>Monte sua primeira proposta comercial.</p><button className="primary" type="button" onClick={reset}>Criar orcamento</button></div>}</section>
+    <section className="quote-list">{quotes.length ? quotes.map((quote) => <article className="quote-card" key={quote._id}><div className="quote-number">#{quote.number}</div><div className="quote-info"><strong>{quote.customerName}</strong><small>{quote.projectDescription || 'Sem descricao do projeto'}{quote.city || quote.state ? ` | ${[quote.city, quote.state].filter(Boolean).join(', ')}` : ''}{quote.deliveryTime ? ` | Entrega: ${quote.deliveryTime}` : ''}</small></div>    <span className={`status-pill ${quote.status}`}>{quote.status === 'draft' ? 'Rascunho' : quote.status === 'pending' ? 'Pendente de aprovação' : quote.status === 'approved' ? 'Aprovado' : quote.status}</span><strong className="quote-value">{money(quote.finalCents / 100)}</strong>{['draft', 'pending'].includes(quote.status) && <><button type="button" className="approve-button" onClick={() => approve(quote)}>Aprovar</button><button type="button" className="icon-button" aria-label={`Editar orcamento ${quote.number}`} onClick={() => editQuote(quote)}><Pencil size={17} /></button></> }<button type="button" className="icon-button" aria-label={`Enviar orcamento ${quote.number} pelo WhatsApp`} onClick={() => openWhatsApp(quote)}><Send size={18} /></button><button type="button" className="icon-button" aria-label={`Imprimir orcamento ${quote.number}`} onClick={() => printQuote(quote)}><FileText size={18} /></button></article>) : <div className="empty-list"><FileText size={30} /><strong>Nenhum orcamento criado</strong><p>Monte sua primeira proposta comercial.</p><button className="primary" type="button" onClick={reset}>Criar orcamento</button></div>}</section>
     {whatsappQuote && <div className="modal-backdrop"><div className="modal-card whatsapp-card" role="dialog" aria-modal="true" aria-labelledby="whatsapp-title"><div className="modal-header"><h3 id="whatsapp-title">Enviar orçamento pelo WhatsApp</h3><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setWhatsappQuote(null)}><X /></button></div><label>WhatsApp<input value={whatsappNumber} onChange={(event) => setWhatsappNumber(event.target.value)} placeholder="(11) 99999-9999" /></label><p className="whatsapp-help">A mensagem inclui os itens, valores, validade e condições do orçamento. Depois de enviar no WhatsApp, volte aqui para registrar a data.</p>{whatsappError && <div className="error" role="alert">{whatsappError}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={() => setWhatsappQuote(null)}>Fechar</button><button type="button" className="primary" onClick={sendWhatsApp}><Send size={16} /> {whatsappOpened ? 'Abrir WhatsApp novamente' : 'Abrir WhatsApp'}</button>{whatsappOpened && <button type="button" className="approve-button" onClick={confirmWhatsAppSent} disabled={whatsappBusy}>{whatsappBusy ? 'Registrando...' : 'Já enviei o orçamento'}</button>}</div></div></div>}
     {open && <div className="modal-backdrop"><form className="modal-card quote-modal" onSubmit={save}><div className="modal-header"><div><p className="eyebrow">{editingQuoteId ? 'EDITAR PROPOSTA' : 'NOVA PROPOSTA'}</p><h3>{editingQuoteId ? 'Editar orcamento' : 'Montar orcamento'}</h3></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => { setOpen(false); setEditingQuoteId(null); }}><X /></button></div>
       <div className="form-grid"><label className="wide">Cliente<select value={form.customerId} onChange={(event) => { const customer = customers.find((item) => item._id === event.target.value); setForm((current) => ({ ...current, customerId: event.target.value, customerName: customer?.name ?? '' })); }} required><option value="">Selecione um cliente</option>{customers.map((customer) => <option key={customer._id} value={customer._id}>{customer.name}</option>)}</select></label>
@@ -248,8 +248,7 @@ function SalesPage() {
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [billing, setBilling] = useState({
     paymentMethod: 'pix',
-    downPayment: '',
-    dueDate: new Date().toISOString().slice(0, 10),
+    dueDate: '',
     installmentCount: '1',
   });
   const [busy, setBusy] = useState(false);
@@ -266,8 +265,7 @@ function SalesPage() {
     setSelectedSale(sale);
     setBilling({
       paymentMethod: 'pix',
-      downPayment: '',
-      dueDate: new Date().toISOString().slice(0, 10),
+      dueDate: '',
       installmentCount: '1',
     });
   }
@@ -276,12 +274,7 @@ function SalesPage() {
     event.preventDefault();
     if (!selectedSale) return;
 
-    const downPaymentCents = Math.round(Number(billing.downPayment.replace(',', '.')) * 100) || 0;
     const installmentCount = Number(billing.installmentCount);
-    if (downPaymentCents < 0 || downPaymentCents > selectedSale.totalCents) {
-      setError('O adiantamento não pode ser maior que o total da venda.');
-      return;
-    }
     if (!Number.isInteger(installmentCount) || installmentCount < 1 || installmentCount > 120) {
       setError('A quantidade de parcelas deve estar entre 1 e 120.');
       return;
@@ -294,7 +287,6 @@ function SalesPage() {
         method: 'POST',
         body: JSON.stringify({
           paymentMethod: billing.paymentMethod,
-          downPaymentCents,
           dueDate: billing.dueDate,
           installmentCount,
         }),
@@ -308,16 +300,15 @@ function SalesPage() {
     }
   }
 
-  const balancePreview = selectedSale
-    ? Math.max(0, selectedSale.totalCents - (Math.round(Number(billing.downPayment.replace(',', '.')) * 100) || 0))
-    : 0;
+  const downPaymentPreview = selectedSale ? Math.round(selectedSale.totalCents / 2) : 0;
+  const balancePreview = selectedSale ? selectedSale.totalCents - downPaymentPreview : 0;
 
   return <main className="content">
-    <section className="page-toolbar"><div><p className="eyebrow">COMERCIAL</p><h2>Vendas e faturamento</h2><p className="page-subtitle">Fature a venda e defina o recebimento, adiantamento e saldo.</p></div></section>
+    <section className="page-toolbar"><div><p className="eyebrow">COMERCIAL</p><h2>Vendas e faturamento</h2><p className="page-subtitle">Fature a venda com entrada obrigatória de 50% e programe os recebimentos.</p></div></section>
     {error && <div className="error">{error}</div>}
     <section className="quote-list">{sales.length ? sales.map(sale => <article className="quote-card" key={sale._id}>
       <div className="quote-number">#{sale.quoteNumber}</div>
-      <div className="quote-info"><strong>{sale.customerName}</strong><small>Aprovada em {new Date(sale.approvedAt).toLocaleDateString('pt-BR')}{sale.status === 'billed' && ` · Adiantamento ${money((sale.downPaymentCents ?? 0) / 100)} · Saldo ${money((sale.balanceDueCents ?? 0) / 100)}${sale.balanceDueCents ? ` · ${sale.installmentCount ?? 1} parcela(s)` : ''}`}</small></div>
+      <div className="quote-info"><strong>{sale.customerName}</strong><small>Aprovada em {new Date(sale.approvedAt).toLocaleDateString('pt-BR')}{sale.status === 'billed' && ` · Entrada ${money((sale.downPaymentCents ?? 0) / 100)} · Saldo ${money((sale.balanceDueCents ?? 0) / 100)}${sale.balanceDueCents ? ` · ${sale.installmentCount ?? 1} parcela(s)` : ''}`}</small></div>
       <span className={`status-pill ${sale.status}`}>{sale.status === 'pending_billing' ? 'Pendente de faturamento' : sale.status === 'billed' ? 'Faturada' : 'Cancelada'}</span>
       <strong className="quote-value">{money(sale.totalCents / 100)}</strong>
       {sale.status === 'pending_billing' && <button className="approve-button" onClick={() => openBilling(sale)}>Faturar e receber</button>}
@@ -327,11 +318,11 @@ function SalesPage() {
       <div className="billing-summary"><strong>{selectedSale.customerName}</strong><span>Total da venda: {money(selectedSale.totalCents / 100)}</span></div>
       <div className="form-grid">
         <label>Forma de pagamento<select value={billing.paymentMethod} onChange={event => setBilling({ ...billing, paymentMethod: event.target.value })}><option value="pix">PIX</option><option value="boleto">Boleto</option><option value="transfer">Transferência</option><option value="cash">Dinheiro</option><option value="card">Cartão</option><option value="other">Outro</option></select></label>
-        <label>Adiantamento recebido<input type="text" inputMode="decimal" placeholder="0,00" value={billing.downPayment} onChange={event => setBilling({ ...billing, downPayment: event.target.value })} /><small>Valor recebido agora. Pode ser 50% ou outro valor.</small></label>
-        <label>Vencimento da primeira parcela<input type="date" value={billing.dueDate} onChange={event => setBilling({ ...billing, dueDate: event.target.value })} required /><small>As demais parcelas vencem mensalmente.</small></label>
-        <label>Parcelas do saldo<input type="number" min="1" max="120" step="1" value={billing.installmentCount} onChange={event => setBilling({ ...billing, installmentCount: event.target.value })} required /><small>Informe de 1 a 120 parcelas.</small></label>
+        <label>Entrada obrigatória (50%)<input type="text" value={money(downPaymentPreview / 100)} readOnly /><small>Será lançada como a receber, com vencimento hoje.</small></label>
+        <label>Vencimento do saldo<input type="date" value={billing.dueDate} onChange={event => setBilling({ ...billing, dueDate: event.target.value })} required /><small>O saldo será lançado como conta a receber.</small></label>
+        <label>Parcelas do saldo<input type="number" min="1" max="120" step="1" value={billing.installmentCount} onChange={event => setBilling({ ...billing, installmentCount: event.target.value })} required /><small>De 1 a 120 parcelas mensais.</small></label>
       </div>
-      <div className="billing-totals"><span>Adiantamento: <strong>{money((selectedSale.totalCents - balancePreview) / 100)}</strong></span><span>Saldo a receber: <strong>{money(balancePreview / 100)}</strong></span></div>
+      <div className="billing-totals"><span>Entrada a receber: <strong>{money(downPaymentPreview / 100)}</strong></span><span>Saldo a receber: <strong>{money(balancePreview / 100)}</strong></span></div>
       <div className="modal-actions"><button type="button" className="secondary" onClick={() => setSelectedSale(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? 'Faturando...' : 'Confirmar faturamento'}</button></div>
     </form></div>}
   </main>;

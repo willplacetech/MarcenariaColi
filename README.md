@@ -22,10 +22,10 @@ Os comandos de build usam `npm install --include=dev` porque compilação TypeSc
 
 ## Etapas
 
-1. Estrutura, identidade visual, autenticação, navegação e dashboard.
+1. Estrutura, identidade visual, autenticação, navegação e dashboard com calendário financeiro de três meses.
 2. Clientes e configurações gerais.
 3. Orçamentos, cálculos e PDF.
-4. Aprovação, vendas e faturamento.
+4. Aprovação, vendas e faturamento com entrada obrigatória de 50% e saldo programado como conta a receber.
 5. Contas a pagar/receber.
 6. Cheques.
 7. Leitura de boletos por IA com conferência humana.
