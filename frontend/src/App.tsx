@@ -62,6 +62,7 @@ function QuotesPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [companySettings, setCompanySettings] = useState<CompanySettings>({ tradeName: 'Coli Marcenaria', defaultQuoteValidityDays: 10 });
   const [open, setOpen] = useState(false);
+  const [selectedQuoteIds, setSelectedQuoteIds] = useState<Set<string>>(new Set());
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -184,6 +185,18 @@ function QuotesPage() {
     }
   }
 
+  async function handleBulkDeleteQuotes() {
+    const ids = Array.from(selectedQuoteIds);
+    if (!ids.length || !confirm(`Excluir ${ids.length} orçamento${ids.length > 1 ? 's' : ''}?`)) return;
+    setError('');
+    try {
+      await Promise.all(ids.map(id => request(`/quotes/${id}`, { method: 'DELETE' })));
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível excluir os orçamentos.');
+    }
+  }
+
   function openWhatsApp(quote: Quote) {
     const customer = customers.find((item) => item._id === quote.customerId);
     setWhatsappQuote(quote);
@@ -224,10 +237,12 @@ function QuotesPage() {
     <section className="page-toolbar"><div><p className="eyebrow">PROPOSTAS COMERCIAIS</p><h2>Orcamentos</h2><p className="page-subtitle">Crie propostas detalhadas para seus clientes.</p></div><button className="primary" type="button" onClick={reset}><Plus size={18} /> Novo orcamento</button></section>
     {error && <div className="error" role="alert">{error}</div>}
     <section className="quote-list">
+      {selectedQuoteIds.size > 0 && <div className="bulk-actions"><button className="secondary" onClick={handleBulkDeleteQuotes} disabled={busy}>Excluir {selectedQuoteIds.size} selected</button></div>}
       {quotes.length ? quotes.map(quote => {
         const editable = ['draft', 'pending'].includes(quote.status);
         return <article className="quote-card" key={quote._id}>
           <div className="quote-number">#{quote.number}</div>
+          <label className="quote-checkbox"><input type="checkbox" checked={selectedQuoteIds.has(quote._id)} onChange={() => setSelectedQuoteIds((current) => { const newSet = new Set(current); newSet.has(quote._id) ? newSet.delete(quote._id) : newSet.add(quote._id); return newSet; })} readOnly={quote.status !== 'draft' && quote.status !== 'pending'} /> Selecionar</label>
           <div className="quote-info"><strong>{quote.customerName}</strong><small>{quote.projectDescription || 'Sem descricao do projeto'}{quote.city || quote.state ? ` | ${[quote.city, quote.state].filter(Boolean).join(', ')}` : ''}{quote.deliveryTime ? ` | Entrega: ${quote.deliveryTime}` : ''}</small></div>
           <span className={`status-pill ${quote.status}`}>{quote.status === 'draft' ? 'Rascunho' : quote.status === 'pending' ? 'Pendente de aprovação' : quote.status === 'approved' ? 'Aprovado' : quote.status}</span>
           <strong className="quote-value">{money(quote.finalCents / 100)}</strong>
@@ -263,7 +278,7 @@ function QuotesPage() {
   </main>;
 }
 function FinancePage() {
-  const [transactions, setTransactions] = useState<Transaction[]>([]), [accounts, setAccounts] = useState<AccountPlan[]>([]), [centers, setCenters] = useState<CostCenter[]>([]), [customers, setCustomers] = useState<Customer[]>([]), [open, setOpen] = useState(false), [editingTransactionId, setEditingTransactionId] = useState<string | null>(null), [catalogEditor, setCatalogEditor] = useState<CatalogEditor | null>(null), [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null), [settlementPayment, setSettlementPayment] = useState('pix'), [error, setError] = useState(''), [busy, setBusy] = useState(false), [boletoReading, setBoletoReading] = useState(false), [filterType, setFilterType] = useState('all'), [filterStatus, setFilterStatus] = useState('all');
+  const [transactions, setTransactions] = useState<Transaction[]>([]), [accounts, setAccounts] = useState<AccountPlan[]>([]), [centers, setCenters] = useState<CostCenter[]>([]), [customers, setCustomers] = useState<Customer[]>([]), [open, setOpen] = useState(false), [editingTransactionId, setEditingTransactionId] = useState<string | null>(null), [catalogEditor, setCatalogEditor] = useState<CatalogEditor | null>(null), [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null), [selectedTransactionIds, setSelectedTransactionIds] = useState<Set<string>>(new Set()), [settlementPayment, setSettlementPayment] = useState('pix'), [error, setError] = useState(''), [busy, setBusy] = useState(false), [boletoReading, setBoletoReading] = useState(false), [filterType, setFilterType] = useState('all'), [filterStatus, setFilterStatus] = useState('all');
   const [form, setForm] = useState({ type: 'payable' as Transaction['type'], description: '', amount: '', dueDate: new Date().toISOString().slice(0, 10), notes: '', accountId: '', costCenterId: '', contactName: '', customerId: '', paymentMethod: 'boleto', recurrence: 'none' as NonNullable<Transaction['recurrence']>, recurrenceCount: 12 });
   async function load() { const query = `?${filterType !== 'all' ? `type=${filterType}&` : ''}${filterStatus !== 'all' ? `status=${filterStatus}` : ''}`; const [transactionData, accountData, centerData, customerData] = await Promise.all([request<Transaction[]>(`/transactions${query}`), request<AccountPlan[]>('/account-plans'), request<CostCenter[]>('/cost-centers'), request<Customer[]>('/customers')]); setTransactions(transactionData); setAccounts(accountData); setCenters(centerData); setCustomers(customerData); }
   useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : 'Erro ao carregar financeiro.')); }, [filterType, filterStatus]);
@@ -275,6 +290,17 @@ function FinancePage() {
   async function removeTransaction(transaction: Transaction) { if (!confirm(`Excluir o lançamento "${transaction.description}"?`)) return; setError(''); try { await request(`/transactions/${transaction._id}`, { method: 'DELETE' }); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível excluir o lançamento.'); } }
   async function saveCatalog(event: React.FormEvent) { event.preventDefault(); if (!catalogEditor) return; setBusy(true); setError(''); const path = catalogEditor.kind === 'account' ? '/account-plans' : '/cost-centers'; const payload = catalogEditor.kind === 'account' ? { name: catalogEditor.name, code: catalogEditor.code, nature: catalogEditor.nature } : { name: catalogEditor.name, code: catalogEditor.code }; try { await request(catalogEditor._id ? `${path}/${catalogEditor._id}` : path, { method: catalogEditor._id ? 'PUT' : 'POST', body: JSON.stringify(payload) }); setCatalogEditor(null); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível salvar o cadastro.'); } finally { setBusy(false); } }
   async function removeCatalog(kind: CatalogEditor['kind'], item: AccountPlan | CostCenter) { const label = kind === 'account' ? 'plano de contas' : 'centro de custo'; if (!confirm(`Excluir o ${label} "${item.name}"?`)) return; setError(''); try { await request(`${kind === 'account' ? '/account-plans' : '/cost-centers'}/${item._id}`, { method: 'DELETE' }); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : `Não foi possível excluir o ${label}.`); } }
+  async function handleBulkDeleteTransactions() {
+    const ids = Array.from(selectedTransactionIds);
+    if (!ids.length || !confirm(`Excluir ${ids.length} lançamento${ids.length > 1 ? 's' : ''}?`)) return;
+    setError('');
+    try {
+      await Promise.all(ids.map(id => request(`/transactions/${id}`, { method: 'DELETE' })));
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível excluir os lançamentos.');
+    }
+  }
   const openReceivables = transactions.filter(item => item.type === 'receivable' && item.status === 'open').reduce((sum, item) => sum + item.amountCents, 0); const openPayables = transactions.filter(item => item.type === 'payable' && item.status === 'open').reduce((sum, item) => sum + item.amountCents, 0);
   return <main className="content">
     <section className="page-toolbar">
@@ -299,12 +325,14 @@ function FinancePage() {
         </div>
       </div>
     </section>
+    {selectedTransactionIds.size > 0 && <div className="bulk-actions"><button className="secondary" onClick={handleBulkDeleteTransactions} disabled={busy}>Excluir {selectedTransactionIds.size} selected</button></div>}
     <div className="finance-filters">
       <select value={filterType} onChange={e => setFilterType(e.target.value)}><option value="all">Todos os tipos</option><option value="receivable">A receber</option><option value="payable">A pagar</option></select>
       <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}><option value="all">Todos os status</option><option value="open">Em aberto</option><option value="paid">Pagos</option></select>
     </div>
     <section className="quote-list finance-list">
       {transactions.length ? transactions.map(transaction => <article className="quote-card" key={transaction._id}>
+        <label className="quote-checkbox"><input type="checkbox" checked={selectedTransactionIds.has(transaction._id)} onChange={() => setSelectedTransactionIds((current) => { const newSet = new Set(current); newSet.has(transaction._id) ? newSet.delete(transaction._id) : newSet.add(transaction._id); return newSet; })} readOnly={transaction.status !== 'open'} /> Selecionar</label>
         <div className="quote-info"><strong>{transaction.description}</strong><small>{transaction.type === 'receivable' ? 'A receber' : 'A pagar'} · Vencimento {new Date(transaction.dueDate).toLocaleDateString('pt-BR')} · {accounts.find(item => item._id === transaction.accountId)?.name ?? 'Sem conta'} · {centers.find(item => item._id === transaction.costCenterId)?.name ?? 'Sem centro'}{transaction.recurrence === 'monthly' ? ` · Conta fixa mensal${transaction.recurrenceCount ? ` (${transaction.recurrenceIndex ?? 1}/${transaction.recurrenceCount})` : ''}` : transaction.recurrence === 'yearly' ? ` · Conta fixa anual${transaction.recurrenceCount ? ` (${transaction.recurrenceIndex ?? 1}/${transaction.recurrenceCount})` : ''}` : ''}</small></div>
         <span className={`status-pill ${transaction.status}`}>{transaction.status === 'open' ? 'Em aberto' : transaction.status === 'paid' ? 'Pago' : 'Cancelado'}</span>
         <strong className="quote-value">{money(transaction.amountCents / 100)}</strong>
@@ -355,7 +383,7 @@ function FinancePage() {
 function SalesPage() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [error, setError] = useState('');
-  const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
+  const [selectedSale, setSelectedSale] = useState<Sale | null>(null), [selectedSaleIds, setSelectedSaleIds] = useState<Set<string>>(new Set());
   const [billing, setBilling] = useState({
     paymentMethod: 'pix',
     dueDate: '',
@@ -410,13 +438,27 @@ function SalesPage() {
     }
   }
 
+  async function handleBulkDeleteSales() {
+    const ids = Array.from(selectedSaleIds);
+    if (!ids.length || !confirm(`Excluir ${ids.length} venda${ids.length > 1 ? 's' : ''}?`)) return;
+    setError('');
+    try {
+      await Promise.all(ids.map(id => request(`/sales/${id}`, { method: 'DELETE' })));
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível excluir as vendas.');
+    }
+  }
+
   const downPaymentPreview = selectedSale ? Math.round(selectedSale.totalCents / 2) : 0;
   const balancePreview = selectedSale ? selectedSale.totalCents - downPaymentPreview : 0;
 
   return <main className="content">
     <section className="page-toolbar"><div><p className="eyebrow">COMERCIAL</p><h2>Vendas e faturamento</h2><p className="page-subtitle">Fature a venda com entrada obrigatória de 50% e programe os recebimentos.</p></div></section>
     {error && <div className="error">{error}</div>}
+    {selectedSaleIds.size > 0 && <div className="bulk-actions"><button className="secondary" onClick={handleBulkDeleteSales} disabled={busy}>Excluir {selectedSaleIds.size} selected</button></div>}
     <section className="quote-list">{sales.length ? sales.map(sale => <article className="quote-card" key={sale._id}>
+      <label className="quote-checkbox"><input type="checkbox" checked={selectedSaleIds.has(sale._id)} onChange={() => setSelectedSaleIds((current) => { const newSet = new Set(current); newSet.has(sale._id) ? newSet.delete(sale._id) : newSet.add(sale._id); return newSet; })} readOnly={sale.status !== 'pending_billing'} /> Selecionar</label>
       <div className="quote-number">#{sale.quoteNumber}</div>
       <div className="quote-info"><strong>{sale.customerName}</strong><small>Aprovada em {new Date(sale.approvedAt).toLocaleDateString('pt-BR')}{sale.status === 'billed' && ` · Entrada ${money((sale.downPaymentCents ?? 0) / 100)} · Saldo ${money((sale.balanceDueCents ?? 0) / 100)}${sale.balanceDueCents ? ` · ${sale.installmentCount ?? 1} parcela(s)` : ''}`}</small></div>
       <span className={`status-pill ${sale.status}`}>{sale.status === 'pending_billing' ? 'Pendente de faturamento' : sale.status === 'billed' ? 'Faturada' : 'Cancelada'}</span>
