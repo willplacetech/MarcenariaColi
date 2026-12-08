@@ -1,6 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createInstallments, createRecurringInstallments } from '../src/finance/installments.js';
+import { createBoletoInputContent } from '../src/finance/boleto-input.js';
+import { createInstallments, createRecurringInstallments, splitSalePayment } from '../src/finance/installments.js';
+
+test('prepares PDF boleto files and preserves image support', () => {
+  const pdfDataUrl = `data:application/pdf;base64,${Buffer.from('%PDF-1.7').toString('base64')}`;
+  const imageDataUrl = `data:image/png;base64,${Buffer.from('image').toString('base64')}`;
+  const oversizedPdfDataUrl = `data:application/pdf;base64,${Buffer.alloc(10 * 1024 * 1024 + 1).toString('base64')}`;
+
+  assert.deepEqual(createBoletoInputContent(pdfDataUrl), {
+    type: 'input_file',
+    filename: 'boleto.pdf',
+    file_data: pdfDataUrl,
+    detail: 'high',
+  });
+  assert.deepEqual(createBoletoInputContent(imageDataUrl), {
+    type: 'input_image',
+    image_url: imageDataUrl,
+    detail: 'original',
+  });
+  assert.throws(() => createBoletoInputContent('data:text/plain;base64,Zm9v'), RangeError);
+  assert.throws(() => createBoletoInputContent(oversizedPdfDataUrl), /no máximo 10 MB/);
+});
+
+test('splits a sale total in half while preserving every cent', () => {
+  assert.deepEqual(splitSalePayment(10001), {
+    downPaymentCents: 5001,
+    balanceDueCents: 5000,
+  });
+  assert.throws(() => splitSalePayment(0), RangeError);
+  assert.throws(() => splitSalePayment(1), RangeError);
+  assert.throws(() => splitSalePayment(Number.MAX_SAFE_INTEGER + 1), RangeError);
+});
 
 test('divides saldo in exact cents and starts each installment on the same day', () => {
   const installments = createInstallments(1000, 3, new Date('2026-01-15T00:00:00.000Z'));

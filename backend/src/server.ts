@@ -13,7 +13,8 @@ import { Appointment } from './models/Appointment.js';
 import { parseAppointmentInput, parseDateRange } from './appointments/validation.js';
 import { buildForecastSeries, type ForecastAggregateRow } from './dashboard/forecast.js';
 import { buildMonthlyCashFlowSeries, type MonthlyCashFlowAggregateRow } from './dashboard/monthly-cash-flow.js';
-import { createInstallments, createRecurringInstallments } from './finance/installments.js';
+import { createInstallments, createRecurringInstallments, splitSalePayment } from './finance/installments.js';
+import { createBoletoInputContent } from './finance/boleto-input.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
@@ -23,7 +24,7 @@ import { requireAuth } from './middleware/auth.js';
 type TransactionTotalsRow = { _id: 'receivable' | 'payable'; total: number };
 
 const app = express(); const port = Number(process.env.PORT ?? 4000); const secret = process.env.JWT_SECRET ?? 'development-secret';
-app.use(cors()); app.use(express.json({ limit: '2mb' }));
+app.use(cors()); app.use('/api/transactions/read-boleto', express.json({ limit: '14mb' })); app.use(express.json({ limit: '2mb' }));
 const encryptionKey = crypto.createHash('sha256').update(secret).digest();
 function encryptSecret(value: string) { const iv = crypto.randomBytes(12); const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey, iv); const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]); return `${iv.toString('base64')}.${cipher.getAuthTag().toString('base64')}.${encrypted.toString('base64')}`; }
 function decryptSecret(value?: string) { if (!value) return ''; try { const [iv, tag, encrypted] = value.split('.').map(item => Buffer.from(item, 'base64')); const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey, iv); decipher.setAuthTag(tag); return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8'); } catch { return ''; } }
@@ -175,15 +176,21 @@ app.post('/api/transactions/read-boleto', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const settings = await CompanySettings.findOne({ ownerId }).select('openAiApiKeyEncrypted').lean();
   const apiKey = decryptSecret(settings?.openAiApiKeyEncrypted) || process.env.OPENAI_API_KEY;
-  const { imageDataUrl } = req.body as { imageDataUrl?: string };
-  if (!apiKey) return res.status(503).json({ message: 'A leitura por IA ainda não está configurada. Adicione OPENAI_API_KEY no arquivo .env do backend.' });
-  if (!imageDataUrl?.startsWith('data:image/')) return res.status(400).json({ message: 'Envie uma foto ou imagem válida do boleto.' });
+  const { fileDataUrl, imageDataUrl } = req.body as { fileDataUrl?: string; imageDataUrl?: string };
+  let boletoInputContent: ReturnType<typeof createBoletoInputContent>;
   try {
-    const response = await fetch('https://api.openai.com/v1/responses', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: process.env.OPENAI_VISION_MODEL ?? 'gpt-4o-mini', input: [{ role: 'user', content: [{ type: 'input_text', text: 'Leia este boleto brasileiro. Extraia somente os dados visíveis, não invente valores. Retorne JSON conforme o schema: descrição do beneficiário, valor em reais, vencimento ISO YYYY-MM-DD, linha digitável e confiança de 0 a 1. Se um campo não estiver legível, use string vazia ou null.' }, { type: 'input_image', image_url: imageDataUrl, detail: 'original' }] }], text: { format: { type: 'json_schema', name: 'boleto_fields', strict: true, schema: { type: 'object', properties: { description: { type: 'string' }, amount: { type: ['number', 'null'] }, dueDate: { type: ['string', 'null'] }, digitableLine: { type: 'string' }, confidence: { type: 'number' } }, required: ['description', 'amount', 'dueDate', 'digitableLine', 'confidence'], additionalProperties: false } } } }) });
+    boletoInputContent = createBoletoInputContent(fileDataUrl ?? imageDataUrl);
+  } catch (error) {
+    if (error instanceof RangeError) return res.status(400).json({ message: error.message });
+    throw error;
+  }
+  if (!apiKey) return res.status(503).json({ message: 'A leitura por IA ainda não está configurada. Adicione OPENAI_API_KEY no arquivo .env do backend.' });
+  try {
+    const response = await fetch('https://api.openai.com/v1/responses', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: process.env.OPENAI_VISION_MODEL ?? 'gpt-4o-mini', input: [{ role: 'user', content: [{ type: 'input_text', text: 'Leia este boleto brasileiro. Extraia somente os dados visíveis, não invente valores. Retorne JSON conforme o schema: descrição do beneficiário, valor em reais, vencimento ISO YYYY-MM-DD, linha digitável e confiança de 0 a 1. Se um campo não estiver legível, use string vazia ou null.' }, boletoInputContent] }], text: { format: { type: 'json_schema', name: 'boleto_fields', strict: true, schema: { type: 'object', properties: { description: { type: 'string' }, amount: { type: ['number', 'null'] }, dueDate: { type: ['string', 'null'] }, digitableLine: { type: 'string' }, confidence: { type: 'number' } }, required: ['description', 'amount', 'dueDate', 'digitableLine', 'confidence'], additionalProperties: false } } } }) });
     const payload = await response.json() as { output_text?: string; error?: { message?: string } };
     if (!response.ok) return res.status(502).json({ message: payload.error?.message ?? 'A IA não conseguiu interpretar o boleto.' });
     return res.json(JSON.parse(payload.output_text ?? '{}'));
-  } catch (error) { console.error('Boleto AI failed:', error); return res.status(502).json({ message: 'Não foi possível interpretar o boleto. Tente uma foto mais nítida.' }); }
+  } catch (error) { console.error('Boleto AI failed:', error); return res.status(502).json({ message: 'Não foi possível interpretar o boleto. Verifique o arquivo e tente novamente.' }); }
 });
 app.get('/api/companies/cnpj/:cnpj', requireAuth, async (req, res) => {
   const cnpj = String(req.params.cnpj).replace(/\D/g, '');
@@ -243,7 +250,7 @@ app.get('/api/sales', requireAuth, async (req, res) => { const ownerId = (req as
 app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
   try {
     const ownerId = (req as any).userId as string;
-    const { paymentMethod, downPaymentCents = 0, dueDate, installmentCount = 1 } = req.body as {
+    const { paymentMethod, downPaymentCents, dueDate, installmentCount = 1 } = req.body as {
       paymentMethod?: string;
       downPaymentCents?: number;
       dueDate?: string;
@@ -252,20 +259,28 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
     const sale = await Sale.findOne({ _id: req.params.id, ownerId, status: 'pending_billing' });
     if (!sale) return res.status(409).json({ message: 'Venda não encontrada ou já faturada.' });
 
-    const advance = Math.max(0, Math.min(Number(downPaymentCents) || 0, sale.totalCents));
-    const balance = sale.totalCents - advance;
+    let paymentSplit: ReturnType<typeof splitSalePayment>;
+    try {
+      paymentSplit = splitSalePayment(sale.totalCents);
+    } catch (error) {
+      if (error instanceof RangeError) return res.status(400).json({ message: error.message });
+      throw error;
+    }
+    if (downPaymentCents !== undefined && Number(downPaymentCents) !== paymentSplit.downPaymentCents) {
+      return res.status(400).json({ message: 'A entrada deve corresponder a 50% do total da venda.' });
+    }
     const parsedInstallmentCount = Number(installmentCount);
     if (!Number.isInteger(parsedInstallmentCount) || parsedInstallmentCount < 1 || parsedInstallmentCount > 120) {
       return res.status(400).json({ message: 'A quantidade de parcelas deve estar entre 1 e 120.' });
     }
 
-    const firstDueDate = dueDate ? new Date(`${dueDate}T00:00:00.000Z`) : new Date();
-    if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(firstDueDate.getTime()) || firstDueDate.toISOString().slice(0, 10) !== dueDate)) {
-      return res.status(400).json({ message: 'Informe uma data válida para a primeira parcela.' });
+    const firstDueDate = typeof dueDate === 'string' ? new Date(`${dueDate}T00:00:00.000Z`) : new Date(Number.NaN);
+    if (typeof dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(firstDueDate.getTime()) || firstDueDate.toISOString().slice(0, 10) !== dueDate) {
+      return res.status(400).json({ message: 'Informe uma data válida para o pagamento do saldo.' });
     }
     let installments: ReturnType<typeof createInstallments> = [];
     try {
-      installments = balance > 0 ? createInstallments(balance, parsedInstallmentCount, firstDueDate) : [];
+      installments = createInstallments(paymentSplit.balanceDueCents, parsedInstallmentCount, firstDueDate);
     } catch (error) {
       if (error instanceof RangeError) return res.status(400).json({ message: error.message });
       throw error;
@@ -273,23 +288,21 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
 
     const incomeAccount = await AccountPlan.findOne({ ownerId, active: true, nature: 'income' }).sort({ code: 1 }).lean();
     const transactionIds: string[] = [];
-    if (advance > 0) {
-      const received = await Transaction.create({
-        ownerId,
-        type: 'receivable',
-        description: `Adiantamento venda #${sale.quoteNumber} - ${sale.customerName}`,
-        amountCents: advance,
-        dueDate: new Date(),
-        status: 'paid',
-        paidAt: new Date(),
-        accountId: incomeAccount?._id.toString(),
-        customerId: sale.customerId,
-        contactName: sale.customerName,
-        paymentMethod,
-        notes: 'Recebimento de adiantamento no faturamento.',
-      });
-      transactionIds.push(received.id);
-    }
+    const entryDueDate = new Date();
+    const entryTransaction = await Transaction.create({
+      ownerId,
+      type: 'receivable',
+      description: `Entrada 50% venda #${sale.quoteNumber} - ${sale.customerName}`,
+      amountCents: paymentSplit.downPaymentCents,
+      dueDate: entryDueDate,
+      status: 'open',
+      accountId: incomeAccount?._id.toString(),
+      customerId: sale.customerId,
+      contactName: sale.customerName,
+      paymentMethod,
+      notes: 'Entrada de 50% lançada no faturamento da venda, com vencimento na data do faturamento.',
+    });
+    transactionIds.push(entryTransaction.id);
     if (installments.length) {
       const pendingTransactions = await Transaction.insertMany(installments.map((installment, index) => ({
         ownerId,
@@ -310,8 +323,8 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
     sale.status = 'billed';
     sale.billedAt = new Date();
     sale.paymentMethod = paymentMethod;
-    sale.downPaymentCents = advance;
-    sale.balanceDueCents = balance;
+    sale.downPaymentCents = paymentSplit.downPaymentCents;
+    sale.balanceDueCents = paymentSplit.balanceDueCents;
     sale.dueDate = installments[0]?.dueDate;
     sale.installmentCount = installments.length;
     sale.transactionIds = transactionIds;
