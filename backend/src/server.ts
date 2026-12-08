@@ -492,7 +492,7 @@ app.delete('/api/cost-centers/:id', requireAuth, async (req, res) => {
   await CompanySettings.updateOne({ ownerId }, { $set: { costCentersInitialized: true } }, { upsert: true });
   return res.status(204).send();
 });
-app.get('/api/transactions', async (req, res) => {
+app.get('/api/transactions', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const filter: Record<string, unknown> = { ownerId };
   if (['receivable', 'payable'].includes(String(req.query.type)))
@@ -513,7 +513,7 @@ app.get('/api/transactions', async (req, res) => {
     await Transaction.find(filter).sort({ dueDate: 1, createdAt: -1 }).lean()
   );
 });
-app.put('/api/transactions/:id', async (req, res) => {
+app.put('/api/transactions/:id', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const input = parseTransactionUpdateInput(req.body);
   if (!input)
@@ -554,7 +554,7 @@ app.put('/api/transactions/:id', async (req, res) => {
     ? res.json(transaction)
     : res.status(409).json({ message: 'O lançamento não está mais disponível para edição.' });
 });
-app.delete('/api/transactions/:id', async (req, res) => {
+app.delete('/api/transactions/:id', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const transaction = await Transaction.findOne({ _id: req.params.id, ownerId }).select('_id status').lean();
   if (!transaction) return res.status(404).json({ message: 'Lançamento não encontrado.' });
@@ -565,7 +565,7 @@ app.delete('/api/transactions/:id', async (req, res) => {
   await Transaction.deleteOne({ _id: transaction._id, ownerId, status: 'open' });
   return res.status(204).send();
 });
-app.post('/api/transactions', async (req, res) => {
+app.post('/api/transactions', requireAuth, async (req, res) => {
   try {
     const ownerId = (req as any).userId as string;
     const {
@@ -666,7 +666,7 @@ app.post('/api/transactions', async (req, res) => {
       .json({ message: 'Não foi possível cadastrar o lançamento.' });
   }
 });
-app.post('/api/transactions/:id/pay', async (req, res) => {
+app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
   const paymentMethod = String(req.body?.paymentMethod ?? 'other');
   const transaction = await Transaction.findOneAndUpdate(
@@ -680,7 +680,7 @@ app.post('/api/transactions/:id/pay', async (req, res) => {
         .status(404)
         .json({ message: 'Lançamento não encontrado ou já baixado.' });
 });
-app.post('/api/transactions/read-boleto', parseBoletoUpload, async (req, res) => {
+app.post('/api/transactions/read-boleto', requireAuth, parseBoletoUpload, async (req, res) => {
   try {
     const file = req.file;
     if (!file) {
@@ -700,6 +700,103 @@ app.post('/api/transactions/read-boleto', parseBoletoUpload, async (req, res) =>
   } catch (error) {
     const err = error instanceof Error ? error : new Error('Erro desconhecido');
     return res.status(400).json({ message: err.message || 'Erro ao processar boleto.' });
+  }
+});
+function isValidMimoApiKey(provided: unknown): boolean {
+  const expected = process.env.MIMO_API_KEY?.trim();
+  if (!expected || typeof provided !== 'string' || !provided) return false;
+  const providedBuffer = Buffer.from(provided);
+  const expectedBuffer = Buffer.from(expected);
+  if (providedBuffer.length !== expectedBuffer.length) return false;
+  return crypto.timingSafeEqual(providedBuffer, expectedBuffer);
+}
+
+// Endpoint da integração com a Mimo: o cliente fotografa o boleto, a Mimo
+// lê os dados da foto e envia aqui para criar o lançamento "a pagar".
+// Autenticação por chave de integração (X-Api-Key), não por JWT de usuário.
+app.post('/api/integrations/mimo/boleto', async (req, res) => {
+  if (!process.env.MIMO_API_KEY?.trim())
+    return res
+      .status(503)
+      .json({ message: 'Integração com a Mimo não configurada.' });
+  if (!isValidMimoApiKey(req.headers['x-api-key']))
+    return res
+      .status(401)
+      .json({ message: 'Chave de integração inválida.' });
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const ownerEmail = String(
+      body.ownerEmail ?? process.env.MIMO_OWNER_EMAIL ?? ''
+    )
+      .toLowerCase()
+      .trim();
+    if (!ownerEmail)
+      return res
+        .status(400)
+        .json({ message: 'Informe o e-mail da conta (ownerEmail).' });
+    const owner = await User.findOne({ email: ownerEmail })
+      .select('_id')
+      .lean();
+    if (!owner)
+      return res
+        .status(404)
+        .json({ message: 'Conta não encontrada para o e-mail informado.' });
+    const description = String(body.description ?? '').trim();
+    const amountCents =
+      typeof body.amountCents === 'number'
+        ? body.amountCents
+        : typeof body.amount === 'number'
+          ? Math.round(body.amount * 100)
+          : Number.NaN;
+    const dueDateText =
+      typeof body.dueDate === 'string' ? body.dueDate : '';
+    const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(dueDateText)
+      ? new Date(`${dueDateText}T00:00:00.000Z`)
+      : new Date(Number.NaN);
+    const validDate =
+      !Number.isNaN(dueDate.getTime()) &&
+      dueDate.toISOString().slice(0, 10) === dueDateText;
+    const paymentMethod = [
+      'pix',
+      'boleto',
+      'transfer',
+      'cash',
+      'card',
+      'other',
+    ].includes(String(body.paymentMethod ?? ''))
+      ? String(body.paymentMethod)
+      : 'boleto';
+    if (
+      !description ||
+      !Number.isSafeInteger(amountCents) ||
+      amountCents <= 0 ||
+      !validDate
+    )
+      return res.status(400).json({
+        message: 'Informe descrição, valor e vencimento (AAAA-MM-DD) válidos.',
+      });
+    const transaction = await Transaction.create({
+      ownerId: String(owner._id),
+      type: 'payable',
+      description,
+      amountCents,
+      dueDate,
+      notes: typeof body.notes === 'string' ? body.notes.trim() : '',
+      accountId:
+        typeof body.accountId === 'string' ? body.accountId.trim() : '',
+      costCenterId:
+        typeof body.costCenterId === 'string' ? body.costCenterId.trim() : '',
+      contactName:
+        typeof body.contactName === 'string' ? body.contactName.trim() : '',
+      customerId: '',
+      paymentMethod,
+      recurrence: 'none',
+    });
+    return res.status(201).json(transaction);
+  } catch {
+    return res
+      .status(400)
+      .json({ message: 'Não foi possível cadastrar o lançamento.' });
   }
 });
 app.get('/api/companies/cnpj/:cnpj', requireAuth, async (req, res) => {
