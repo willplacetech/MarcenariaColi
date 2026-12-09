@@ -556,13 +556,37 @@ app.put('/api/transactions/:id', requireAuth, async (req, res) => {
 });
 app.delete('/api/transactions/:id', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
-  const transaction = await Transaction.findOne({ _id: req.params.id, ownerId }).select('_id status').lean();
+  const transaction = await Transaction.findOne({ _id: req.params.id, ownerId }).select('_id status recurrence recurrenceIndex recurrenceCount description amountCents dueDate').lean();
   if (!transaction) return res.status(404).json({ message: 'Lançamento não encontrado.' });
   if (transaction.status !== 'open')
     return res.status(409).json({ message: 'Somente lançamentos em aberto podem ser excluídos.' });
   if (await Sale.exists({ ownerId, transactionIds: String(transaction._id) }))
     return res.status(409).json({ message: 'Este lançamento foi gerado por uma venda e não pode ser excluído.' });
-  await Transaction.deleteOne({ _id: transaction._id, ownerId, status: 'open' });
+
+  const isRecurring = transaction.recurrence !== 'none';
+  if (!isRecurring) {
+    await Transaction.deleteOne({ _id: transaction._id, ownerId, status: 'open' });
+    return res.status(204).send();
+  }
+
+  const confirmAll = confirm(
+    `Este lançamento faz parte de um plano recorrente (${transaction.recurrenceCount} parcelas).\n\nExcluir apenas este lançamento (índice ${transaction.recurrenceIndex}) ou todas as ${transaction.recurrenceCount} parcelas?`
+  );
+  if (confirmAll) {
+    await Transaction.deleteMany({
+      ownerId,
+      type: transaction.type,
+      description: new RegExp(`^${String(transaction.description).replace(/\(\d+\/\d+\)$/, '').trim()}`),
+      amountCents: transaction.amountCents,
+      dueDate: transaction.dueDate,
+      recurrence: transaction.recurrence,
+      recurrenceIndex: { $ne: transaction.recurrenceIndex },
+      status: 'open',
+    }).exec();
+    await Transaction.deleteOne({ _id: transaction._id, ownerId, status: 'open' });
+  } else {
+    await Transaction.deleteOne({ _id: transaction._id, ownerId, status: 'open' });
+  }
   return res.status(204).send();
 });
 app.post('/api/transactions', requireAuth, async (req, res) => {
