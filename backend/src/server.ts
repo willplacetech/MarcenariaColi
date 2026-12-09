@@ -38,6 +38,7 @@ import { Transaction } from './models/Transaction.js';
 import { AccountPlan } from './models/AccountPlan.js';
 import { CostCenter } from './models/CostCenter.js';
 import { requireAuth } from './middleware/auth.js';
+import { resolveOwnerId } from './utils/owner.js';
 
 type TransactionTotalsRow = { _id: 'receivable' | 'payable'; total: number };
 
@@ -71,7 +72,12 @@ const parseBoletoUpload: express.RequestHandler = (req, res, next) => {
 };
 const encryptionKey = crypto.createHash('sha256').update(secret).digest();
 function isDuplicateKeyError(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 11000
+  );
 }
 
 function encryptSecret(value: string) {
@@ -106,11 +112,9 @@ app.post('/api/auth/register', async (req, res) => {
   try {
     const { name, email, password } = req.body as Record<string, string>;
     if (!name || !email || !password || password.length < 6)
-      return res
-        .status(400)
-        .json({
-          message: 'Nome, e-mail e senha de 6 caracteres são obrigatórios.',
-        });
+      return res.status(400).json({
+        message: 'Nome, e-mail e senha de 6 caracteres são obrigatórios.',
+      });
     const normalized = email.toLowerCase().trim();
     if (await User.exists({ email: normalized }))
       return res
@@ -122,11 +126,9 @@ app.post('/api/auth/register', async (req, res) => {
       passwordHash: await bcrypt.hash(password, 12),
       role: 'admin',
     });
-    return res
-      .status(201)
-      .json({
-        token: jwt.sign({ userId: user.id }, secret, { expiresIn: '7d' }),
-      });
+    return res.status(201).json({
+      token: jwt.sign({ userId: user.id }, secret, { expiresIn: '7d' }),
+    });
   } catch (error) {
     console.error(error);
     return res
@@ -149,7 +151,7 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const now = new Date();
   const defaultFrom = new Date(now.getFullYear(), now.getMonth(), 1);
   const defaultTo = new Date(now.getFullYear(), now.getMonth() + 1, 1);
@@ -337,7 +339,7 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
   });
 });
 app.get('/api/account-plans', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   let plans = await AccountPlan.find({ ownerId, active: true })
     .sort({ code: 1 })
     .lean();
@@ -348,79 +350,154 @@ app.get('/api/account-plans', requireAuth, async (req, res) => {
     const hasExistingPlans = await AccountPlan.exists({ ownerId });
     if (!settings?.accountPlansInitialized && !hasExistingPlans) {
       await AccountPlan.insertMany([
-        { ownerId, name: 'Vendas de móveis planejados', code: '1.01', nature: 'income' },
+        {
+          ownerId,
+          name: 'Vendas de móveis planejados',
+          code: '1.01',
+          nature: 'income',
+        },
         { ownerId, name: 'Outros serviços', code: '1.02', nature: 'income' },
-        { ownerId, name: 'Materiais e insumos', code: '2.01', nature: 'expense' },
+        {
+          ownerId,
+          name: 'Materiais e insumos',
+          code: '2.01',
+          nature: 'expense',
+        },
         { ownerId, name: 'Fretes e entregas', code: '2.02', nature: 'expense' },
-        { ownerId, name: 'Despesas administrativas', code: '2.03', nature: 'expense' },
+        {
+          ownerId,
+          name: 'Despesas administrativas',
+          code: '2.03',
+          nature: 'expense',
+        },
         { ownerId, name: 'Impostos e taxas', code: '2.04', nature: 'expense' },
       ]);
-      plans = await AccountPlan.find({ ownerId, active: true }).sort({ code: 1 }).lean();
+      plans = await AccountPlan.find({ ownerId, active: true })
+        .sort({ code: 1 })
+        .lean();
     }
-    await CompanySettings.updateOne({ ownerId }, { $set: { accountPlansInitialized: true } }, { upsert: true });
+    await CompanySettings.updateOne(
+      { ownerId },
+      { $set: { accountPlansInitialized: true } },
+      { upsert: true }
+    );
   }
   return res.json(plans);
 });
 app.post('/api/account-plans', requireAuth, async (req, res, next) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const { name, code, nature } = req.body as Record<string, unknown>;
     if (
-      typeof name !== 'string' || !name.trim() ||
-      typeof code !== 'string' || !code.trim() ||
+      typeof name !== 'string' ||
+      !name.trim() ||
+      typeof code !== 'string' ||
+      !code.trim() ||
       !['income', 'expense'].includes(String(nature))
     )
       return res
         .status(400)
         .json({ message: 'Nome, código e natureza são obrigatórios.' });
-    const plan = await AccountPlan.create({ ownerId, name: name.trim(), code: code.trim(), nature });
-    await CompanySettings.updateOne({ ownerId }, { $set: { accountPlansInitialized: true } }, { upsert: true });
+    const plan = await AccountPlan.create({
+      ownerId,
+      name: name.trim(),
+      code: code.trim(),
+      nature,
+    });
+    await CompanySettings.updateOne(
+      { ownerId },
+      { $set: { accountPlansInitialized: true } },
+      { upsert: true }
+    );
     return res.status(201).json(plan);
   } catch (error) {
     if (isDuplicateKeyError(error))
-      return res.status(409).json({ message: 'Já existe um plano de contas com esse código.' });
+      return res
+        .status(409)
+        .json({ message: 'Já existe um plano de contas com esse código.' });
     return next(error);
   }
 });
 app.put('/api/account-plans/:id', requireAuth, async (req, res, next) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const { name, code, nature } = req.body as Record<string, unknown>;
   if (
-    typeof name !== 'string' || !name.trim() ||
-    typeof code !== 'string' || !code.trim() ||
+    typeof name !== 'string' ||
+    !name.trim() ||
+    typeof code !== 'string' ||
+    !code.trim() ||
     !['income', 'expense'].includes(String(nature))
-  ) return res.status(400).json({ message: 'Nome, código e natureza são obrigatórios.' });
+  )
+    return res
+      .status(400)
+      .json({ message: 'Nome, código e natureza são obrigatórios.' });
 
-  const current = await AccountPlan.findOne({ _id: req.params.id, ownerId, active: true }).lean();
-  if (!current) return res.status(404).json({ message: 'Plano de contas não encontrado.' });
-  const isReferenced = await Transaction.exists({ ownerId, accountId: String(current._id) });
-  if (isReferenced && (current.code !== code.trim() || current.nature !== nature))
-    return res.status(409).json({ message: 'Código e natureza não podem ser alterados enquanto o plano estiver vinculado a lançamentos.' });
+  const current = await AccountPlan.findOne({
+    _id: req.params.id,
+    ownerId,
+    active: true,
+  }).lean();
+  if (!current)
+    return res.status(404).json({ message: 'Plano de contas não encontrado.' });
+  const isReferenced = await Transaction.exists({
+    ownerId,
+    accountId: String(current._id),
+  });
+  if (
+    isReferenced &&
+    (current.code !== code.trim() || current.nature !== nature)
+  )
+    return res
+      .status(409)
+      .json({
+        message:
+          'Código e natureza não podem ser alterados enquanto o plano estiver vinculado a lançamentos.',
+      });
   try {
     const plan = await AccountPlan.findOneAndUpdate(
       { _id: req.params.id, ownerId, active: true },
       { $set: { name: name.trim(), code: code.trim(), nature } },
       { new: true, runValidators: true }
     );
-    return plan ? res.json(plan) : res.status(404).json({ message: 'Plano de contas não encontrado.' });
+    return plan
+      ? res.json(plan)
+      : res.status(404).json({ message: 'Plano de contas não encontrado.' });
   } catch (error) {
     if (isDuplicateKeyError(error))
-      return res.status(409).json({ message: 'Já existe um plano de contas com esse código.' });
+      return res
+        .status(409)
+        .json({ message: 'Já existe um plano de contas com esse código.' });
     return next(error);
   }
 });
 app.delete('/api/account-plans/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
-  const plan = await AccountPlan.findOne({ _id: req.params.id, ownerId, active: true }).select('_id').lean();
-  if (!plan) return res.status(404).json({ message: 'Plano de contas não encontrado.' });
+  const ownerId = await resolveOwnerId((req as any).userId as string);
+  const plan = await AccountPlan.findOne({
+    _id: req.params.id,
+    ownerId,
+    active: true,
+  })
+    .select('_id')
+    .lean();
+  if (!plan)
+    return res.status(404).json({ message: 'Plano de contas não encontrado.' });
   if (await Transaction.exists({ ownerId, accountId: String(plan._id) }))
-    return res.status(409).json({ message: 'Este plano está vinculado a lançamentos e não pode ser excluído.' });
+    return res
+      .status(409)
+      .json({
+        message:
+          'Este plano está vinculado a lançamentos e não pode ser excluído.',
+      });
   await AccountPlan.deleteOne({ _id: plan._id, ownerId });
-  await CompanySettings.updateOne({ ownerId }, { $set: { accountPlansInitialized: true } }, { upsert: true });
+  await CompanySettings.updateOne(
+    { ownerId },
+    { $set: { accountPlansInitialized: true } },
+    { upsert: true }
+  );
   return res.status(204).send();
 });
 app.get('/api/cost-centers', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   let centers = await CostCenter.find({ ownerId, active: true })
     .sort({ code: 1 })
     .lean();
@@ -436,64 +513,126 @@ app.get('/api/cost-centers', requireAuth, async (req, res) => {
         { ownerId, name: 'Administrativo', code: '300' },
         { ownerId, name: 'Comercial', code: '400' },
       ]);
-      centers = await CostCenter.find({ ownerId, active: true }).sort({ code: 1 }).lean();
+      centers = await CostCenter.find({ ownerId, active: true })
+        .sort({ code: 1 })
+        .lean();
     }
-    await CompanySettings.updateOne({ ownerId }, { $set: { costCentersInitialized: true } }, { upsert: true });
+    await CompanySettings.updateOne(
+      { ownerId },
+      { $set: { costCentersInitialized: true } },
+      { upsert: true }
+    );
   }
   return res.json(centers);
 });
 app.post('/api/cost-centers', requireAuth, async (req, res, next) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const { name, code } = req.body as Record<string, unknown>;
-    if (typeof name !== 'string' || !name.trim() || typeof code !== 'string' || !code.trim())
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      typeof code !== 'string' ||
+      !code.trim()
+    )
       return res
         .status(400)
         .json({ message: 'Nome e código são obrigatórios.' });
-    const center = await CostCenter.create({ ownerId, name: name.trim(), code: code.trim() });
-    await CompanySettings.updateOne({ ownerId }, { $set: { costCentersInitialized: true } }, { upsert: true });
+    const center = await CostCenter.create({
+      ownerId,
+      name: name.trim(),
+      code: code.trim(),
+    });
+    await CompanySettings.updateOne(
+      { ownerId },
+      { $set: { costCentersInitialized: true } },
+      { upsert: true }
+    );
     return res.status(201).json(center);
   } catch (error) {
     if (isDuplicateKeyError(error))
-      return res.status(409).json({ message: 'Já existe um centro de custo com esse código.' });
+      return res
+        .status(409)
+        .json({ message: 'Já existe um centro de custo com esse código.' });
     return next(error);
   }
 });
 app.put('/api/cost-centers/:id', requireAuth, async (req, res, next) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const { name, code } = req.body as Record<string, unknown>;
-  if (typeof name !== 'string' || !name.trim() || typeof code !== 'string' || !code.trim())
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    typeof code !== 'string' ||
+    !code.trim()
+  )
     return res.status(400).json({ message: 'Nome e código são obrigatórios.' });
 
-  const current = await CostCenter.findOne({ _id: req.params.id, ownerId, active: true }).lean();
-  if (!current) return res.status(404).json({ message: 'Centro de custo não encontrado.' });
-  if (await Transaction.exists({ ownerId, costCenterId: String(current._id) }) && current.code !== code.trim())
-    return res.status(409).json({ message: 'O código não pode ser alterado enquanto o centro estiver vinculado a lançamentos.' });
+  const current = await CostCenter.findOne({
+    _id: req.params.id,
+    ownerId,
+    active: true,
+  }).lean();
+  if (!current)
+    return res.status(404).json({ message: 'Centro de custo não encontrado.' });
+  if (
+    (await Transaction.exists({
+      ownerId,
+      costCenterId: String(current._id),
+    })) &&
+    current.code !== code.trim()
+  )
+    return res
+      .status(409)
+      .json({
+        message:
+          'O código não pode ser alterado enquanto o centro estiver vinculado a lançamentos.',
+      });
   try {
     const center = await CostCenter.findOneAndUpdate(
       { _id: req.params.id, ownerId, active: true },
       { $set: { name: name.trim(), code: code.trim() } },
       { new: true, runValidators: true }
     );
-    return center ? res.json(center) : res.status(404).json({ message: 'Centro de custo não encontrado.' });
+    return center
+      ? res.json(center)
+      : res.status(404).json({ message: 'Centro de custo não encontrado.' });
   } catch (error) {
     if (isDuplicateKeyError(error))
-      return res.status(409).json({ message: 'Já existe um centro de custo com esse código.' });
+      return res
+        .status(409)
+        .json({ message: 'Já existe um centro de custo com esse código.' });
     return next(error);
   }
 });
 app.delete('/api/cost-centers/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
-  const center = await CostCenter.findOne({ _id: req.params.id, ownerId, active: true }).select('_id').lean();
-  if (!center) return res.status(404).json({ message: 'Centro de custo não encontrado.' });
+  const ownerId = await resolveOwnerId((req as any).userId as string);
+  const center = await CostCenter.findOne({
+    _id: req.params.id,
+    ownerId,
+    active: true,
+  })
+    .select('_id')
+    .lean();
+  if (!center)
+    return res.status(404).json({ message: 'Centro de custo não encontrado.' });
   if (await Transaction.exists({ ownerId, costCenterId: String(center._id) }))
-    return res.status(409).json({ message: 'Este centro de custo está vinculado a lançamentos e não pode ser excluído.' });
+    return res
+      .status(409)
+      .json({
+        message:
+          'Este centro de custo está vinculado a lançamentos e não pode ser excluído.',
+      });
   await CostCenter.deleteOne({ _id: center._id, ownerId });
-  await CompanySettings.updateOne({ ownerId }, { $set: { costCentersInitialized: true } }, { upsert: true });
+  await CompanySettings.updateOne(
+    { ownerId },
+    { $set: { costCentersInitialized: true } },
+    { upsert: true }
+  );
   return res.status(204).send();
 });
 app.get('/api/transactions', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const filter: Record<string, unknown> = { ownerId };
   if (['receivable', 'payable'].includes(String(req.query.type)))
     filter.type = req.query.type;
@@ -514,17 +653,31 @@ app.get('/api/transactions', requireAuth, async (req, res) => {
   );
 });
 app.put('/api/transactions/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const input = parseTransactionUpdateInput(req.body);
   if (!input)
-    return res.status(400).json({ message: 'Informe tipo, descrição, valor e vencimento válidos.' });
+    return res
+      .status(400)
+      .json({
+        message: 'Informe tipo, descrição, valor e vencimento válidos.',
+      });
 
-  const current = await Transaction.findOne({ _id: req.params.id, ownerId }).select('_id status').lean();
-  if (!current) return res.status(404).json({ message: 'Lançamento não encontrado.' });
+  const current = await Transaction.findOne({ _id: req.params.id, ownerId })
+    .select('_id status')
+    .lean();
+  if (!current)
+    return res.status(404).json({ message: 'Lançamento não encontrado.' });
   if (current.status !== 'open')
-    return res.status(409).json({ message: 'Somente lançamentos em aberto podem ser editados.' });
+    return res
+      .status(409)
+      .json({ message: 'Somente lançamentos em aberto podem ser editados.' });
   if (await Sale.exists({ ownerId, transactionIds: String(current._id) }))
-    return res.status(409).json({ message: 'Este lançamento foi gerado por uma venda e deve ser alterado pelo faturamento.' });
+    return res
+      .status(409)
+      .json({
+        message:
+          'Este lançamento foi gerado por uma venda e deve ser alterado pelo faturamento.',
+      });
 
   if (input.accountId) {
     const account = await AccountPlan.findOne({
@@ -532,14 +685,35 @@ app.put('/api/transactions/:id', requireAuth, async (req, res) => {
       ownerId,
       active: true,
       nature: input.type === 'receivable' ? 'income' : 'expense',
-    }).select('_id').lean();
+    })
+      .select('_id')
+      .lean();
     if (!account)
-      return res.status(400).json({ message: 'Selecione um plano de contas ativo compatível com o tipo do lançamento.' });
+      return res
+        .status(400)
+        .json({
+          message:
+            'Selecione um plano de contas ativo compatível com o tipo do lançamento.',
+        });
   }
-  if (input.costCenterId && !await CostCenter.exists({ _id: input.costCenterId, ownerId, active: true }))
-    return res.status(400).json({ message: 'O centro de custo selecionado não está disponível.' });
-  if (input.customerId && !await Customer.exists({ _id: input.customerId, ownerId }))
-    return res.status(400).json({ message: 'O cliente selecionado não foi encontrado.' });
+  if (
+    input.costCenterId &&
+    !(await CostCenter.exists({
+      _id: input.costCenterId,
+      ownerId,
+      active: true,
+    }))
+  )
+    return res
+      .status(400)
+      .json({ message: 'O centro de custo selecionado não está disponível.' });
+  if (
+    input.customerId &&
+    !(await Customer.exists({ _id: input.customerId, ownerId }))
+  )
+    return res
+      .status(400)
+      .json({ message: 'O cliente selecionado não foi encontrado.' });
 
   const update = {
     ...input,
@@ -552,20 +726,38 @@ app.put('/api/transactions/:id', requireAuth, async (req, res) => {
   );
   return transaction
     ? res.json(transaction)
-    : res.status(409).json({ message: 'O lançamento não está mais disponível para edição.' });
+    : res
+        .status(409)
+        .json({
+          message: 'O lançamento não está mais disponível para edição.',
+        });
 });
 app.delete('/api/transactions/:id', requireAuth, async (req, res) => {
   const ownerId = (req as any).userId as string;
-  const transaction = await Transaction.findOne({ _id: req.params.id, ownerId }).select('_id status recurrence recurrenceIndex recurrenceCount description amountCents dueDate').lean();
-  if (!transaction) return res.status(404).json({ message: 'Lançamento não encontrado.' });
+  const transaction = await Transaction.findOne({ _id: req.params.id, ownerId })
+    .select('_id status')
+    .lean();
+  if (!transaction)
+    return res.status(404).json({ message: 'Lançamento não encontrado.' });
   if (transaction.status !== 'open')
-    return res.status(409).json({ message: 'Somente lançamentos em aberto podem ser excluídos.' });
+    return res
+      .status(409)
+      .json({ message: 'Somente lançamentos em aberto podem ser excluídos.' });
   if (await Sale.exists({ ownerId, transactionIds: String(transaction._id) }))
-    return res.status(409).json({ message: 'Este lançamento foi gerado por uma venda e não pode ser excluído.' });
+    return res
+      .status(409)
+      .json({
+        message:
+          'Este lançamento foi gerado por uma venda e não pode ser excluído.',
+      });
 
   const isRecurring = transaction.recurrence !== 'none';
   if (!isRecurring) {
-    await Transaction.deleteOne({ _id: transaction._id, ownerId, status: 'open' });
+    await Transaction.deleteOne({
+      _id: transaction._id,
+      ownerId,
+      status: 'open',
+    });
     return res.status(204).send();
   }
 
@@ -576,22 +768,34 @@ app.delete('/api/transactions/:id', requireAuth, async (req, res) => {
     await Transaction.deleteMany({
       ownerId,
       type: transaction.type,
-      description: new RegExp(`^${String(transaction.description).replace(/\(\d+\/\d+\)$/, '').trim()}`),
+      description: new RegExp(
+        `^${String(transaction.description)
+          .replace(/\(\d+\/\d+\)$/, '')
+          .trim()}`
+      ),
       amountCents: transaction.amountCents,
       dueDate: transaction.dueDate,
       recurrence: transaction.recurrence,
       recurrenceIndex: { $ne: transaction.recurrenceIndex },
       status: 'open',
     }).exec();
-    await Transaction.deleteOne({ _id: transaction._id, ownerId, status: 'open' });
+    await Transaction.deleteOne({
+      _id: transaction._id,
+      ownerId,
+      status: 'open',
+    });
   } else {
-    await Transaction.deleteOne({ _id: transaction._id, ownerId, status: 'open' });
+    await Transaction.deleteOne({
+      _id: transaction._id,
+      ownerId,
+      status: 'open',
+    });
   }
   return res.status(204).send();
 });
 app.post('/api/transactions', requireAuth, async (req, res) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const {
       type,
       description,
@@ -612,11 +816,9 @@ app.post('/api/transactions', requireAuth, async (req, res) => {
       Number(amountCents) <= 0 ||
       !dueDate
     )
-      return res
-        .status(400)
-        .json({
-          message: 'Tipo, descrição, valor e vencimento são obrigatórios.',
-        });
+      return res.status(400).json({
+        message: 'Tipo, descrição, valor e vencimento são obrigatórios.',
+      });
 
     const existingTransaction = await Transaction.findOne({
       ownerId,
@@ -627,30 +829,31 @@ app.post('/api/transactions', requireAuth, async (req, res) => {
     if (existingTransaction) {
       return res
         .status(409)
-        .json({ message: 'Já existe um lançamento com esta descrição, valor e data de vencimento.' });
+        .json({
+          message:
+            'Já existe um lançamento com esta descrição, valor e data de vencimento.',
+        });
     }
 
     const normalizedRecurrence =
       recurrence === 'monthly' || recurrence === 'yearly' ? recurrence : 'none';
     if (normalizedRecurrence === 'none') {
-      return res
-        .status(201)
-        .json(
-          await Transaction.create({
-            ownerId,
-            type,
-            description: String(description).trim(),
-            amountCents: Number(amountCents),
-            dueDate: new Date(String(dueDate)),
-            notes,
-            accountId,
-            costCenterId,
-            contactName,
-            customerId,
-            paymentMethod,
-            recurrence: normalizedRecurrence,
-          })
-        );
+      return res.status(201).json(
+        await Transaction.create({
+          ownerId,
+          type,
+          description: String(description).trim(),
+          amountCents: Number(amountCents),
+          dueDate: new Date(String(dueDate)),
+          notes,
+          accountId,
+          costCenterId,
+          contactName,
+          customerId,
+          paymentMethod,
+          recurrence: normalizedRecurrence,
+        })
+      );
     }
 
     const count = Math.max(1, Math.min(120, Number(recurrenceCount) || 1));
@@ -691,7 +894,7 @@ app.post('/api/transactions', requireAuth, async (req, res) => {
   }
 });
 app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const paymentMethod = String(req.body?.paymentMethod ?? 'other');
   const transaction = await Transaction.findOneAndUpdate(
     { _id: req.params.id, ownerId, status: 'open' },
@@ -704,28 +907,36 @@ app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => {
         .status(404)
         .json({ message: 'Lançamento não encontrado ou já baixado.' });
 });
-app.post('/api/transactions/read-boleto', requireAuth, parseBoletoUpload, async (req, res) => {
-  try {
-    const file = req.file;
-    if (!file) {
-      return res.status(400).json({ message: 'Nenhum arquivo enviado.' });
+app.post(
+  '/api/transactions/read-boleto',
+  requireAuth,
+  parseBoletoUpload,
+  async (req, res) => {
+    try {
+      const file = req.file;
+      if (!file) {
+        return res.status(400).json({ message: 'Nenhum arquivo enviado.' });
+      }
+      const boletoDataUrl = createBoletoFileDataUrl({
+        mimeType: file.mimetype,
+        name: file.originalname,
+        buffer: file.buffer,
+      });
+      return res.json({
+        description: '',
+        amount: null,
+        dueDate: null,
+        diagnostic: `Arquivo processado com sucesso: ${file.originalname} (${file.mimetype}), tamanho: ${Math.round(file.size / 1024)}KB. Preencha os dados manualmente.`,
+      });
+    } catch (error) {
+      const err =
+        error instanceof Error ? error : new Error('Erro desconhecido');
+      return res
+        .status(400)
+        .json({ message: err.message || 'Erro ao processar boleto.' });
     }
-    const boletoDataUrl = createBoletoFileDataUrl({
-      mimeType: file.mimetype,
-      name: file.originalname,
-      buffer: file.buffer,
-    });
-    return res.json({
-      description: '',
-      amount: null,
-      dueDate: null,
-      diagnostic: `Arquivo processado com sucesso: ${file.originalname} (${file.mimetype}), tamanho: ${Math.round(file.size / 1024)}KB. Preencha os dados manualmente.`,
-    });
-  } catch (error) {
-    const err = error instanceof Error ? error : new Error('Erro desconhecido');
-    return res.status(400).json({ message: err.message || 'Erro ao processar boleto.' });
   }
-});
+);
 function isValidMimoApiKey(provided: unknown): boolean {
   const expected = process.env.MIMO_API_KEY?.trim();
   if (!expected || typeof provided !== 'string' || !provided) return false;
@@ -744,9 +955,7 @@ app.post('/api/integrations/mimo/boleto', async (req, res) => {
       .status(503)
       .json({ message: 'Integração com a Mimo não configurada.' });
   if (!isValidMimoApiKey(req.headers['x-api-key']))
-    return res
-      .status(401)
-      .json({ message: 'Chave de integração inválida.' });
+    return res.status(401).json({ message: 'Chave de integração inválida.' });
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const ownerEmail = String(
@@ -772,8 +981,7 @@ app.post('/api/integrations/mimo/boleto', async (req, res) => {
         : typeof body.amount === 'number'
           ? Math.round(body.amount * 100)
           : Number.NaN;
-    const dueDateText =
-      typeof body.dueDate === 'string' ? body.dueDate : '';
+    const dueDateText = typeof body.dueDate === 'string' ? body.dueDate : '';
     const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(dueDateText)
       ? new Date(`${dueDateText}T00:00:00.000Z`)
       : new Date(Number.NaN);
@@ -800,7 +1008,7 @@ app.post('/api/integrations/mimo/boleto', async (req, res) => {
         message: 'Informe descrição, valor e vencimento (AAAA-MM-DD) válidos.',
       });
     const transaction = await Transaction.create({
-      ownerId: String(owner._id),
+      ownerId: await resolveOwnerId(String(owner._id)),
       type: 'payable',
       description,
       amountCents,
@@ -844,14 +1052,12 @@ app.get('/api/companies/cnpj/:cnpj', requireAuth, async (req, res) => {
     );
     clearTimeout(timeout);
     if (!response.ok)
-      return res
-        .status(response.status === 404 ? 404 : 502)
-        .json({
-          message:
-            response.status === 404
-              ? 'CNPJ não encontrado.'
-              : 'O serviço de consulta CNPJ está indisponível.',
-        });
+      return res.status(response.status === 404 ? 404 : 502).json({
+        message:
+          response.status === 404
+            ? 'CNPJ não encontrado.'
+            : 'O serviço de consulta CNPJ está indisponível.',
+      });
     const data = (await response.json()) as Record<string, unknown>;
     return res.json({
       document: cnpj,
@@ -875,7 +1081,7 @@ app.get('/api/companies/cnpj/:cnpj', requireAuth, async (req, res) => {
   }
 });
 app.get('/api/customers', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const search = String(req.query.search ?? '').trim();
   const filter = search
     ? {
@@ -890,7 +1096,7 @@ app.get('/api/customers', requireAuth, async (req, res) => {
   return res.json(await Customer.find(filter).sort({ createdAt: -1 }).lean());
 });
 app.get('/api/customers/:id/history', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const customerId = req.params.id;
   const customer = await Customer.findOne({ _id: customerId, ownerId })
     .select('_id name')
@@ -911,7 +1117,7 @@ app.get('/api/customers/:id/history', requireAuth, async (req, res) => {
 });
 app.post('/api/customers', requireAuth, async (req, res) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const { name } = req.body as { name?: string };
     if (!name?.trim())
       return res.status(400).json({ message: 'Informe o nome do cliente.' });
@@ -925,7 +1131,7 @@ app.post('/api/customers', requireAuth, async (req, res) => {
   }
 });
 app.put('/api/customers/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const customer = await Customer.findOneAndUpdate(
     { _id: req.params.id, ownerId },
     { $set: req.body },
@@ -936,25 +1142,36 @@ app.put('/api/customers/:id', requireAuth, async (req, res) => {
     : res.status(404).json({ message: 'Cliente não encontrado.' });
 });
 app.delete('/api/customers/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
-  const customer = await Customer.findOne({ _id: req.params.id, ownerId }).select('_id name').lean();
-  if (!customer) return res.status(404).json({ message: 'Cliente não encontrado.' });
+  const ownerId = await resolveOwnerId((req as any).userId as string);
+  const customer = await Customer.findOne({ _id: req.params.id, ownerId })
+    .select('_id name')
+    .lean();
+  if (!customer)
+    return res.status(404).json({ message: 'Cliente não encontrado.' });
   const customerId = String(customer._id);
   const [quote, sale, transaction, appointment] = await Promise.all([
     Quote.exists({ ownerId, customerId }),
     Sale.exists({ ownerId, customerId }),
-    Transaction.exists({ ownerId, $or: [{ customerId }, { contactName: customer.name }] }),
+    Transaction.exists({
+      ownerId,
+      $or: [{ customerId }, { contactName: customer.name }],
+    }),
     Appointment.exists({ ownerId, customerId }),
   ]);
   if (quote || sale || transaction || appointment)
-    return res.status(409).json({ message: 'Este cliente tem histórico vinculado. Remova os registros relacionados antes de excluí-lo.' });
+    return res
+      .status(409)
+      .json({
+        message:
+          'Este cliente tem histórico vinculado. Remova os registros relacionados antes de excluí-lo.',
+      });
   const result = await Customer.deleteOne({ _id: req.params.id, ownerId });
   return result.deletedCount
     ? res.status(204).send()
     : res.status(404).json({ message: 'Cliente não encontrado.' });
 });
 app.get('/api/settings/company', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const settings = await CompanySettings.findOneAndUpdate(
     { ownerId },
     {
@@ -973,7 +1190,7 @@ app.get('/api/settings/company', requireAuth, async (req, res) => {
   return res.json(settings.toObject());
 });
 app.put('/api/settings/company', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   return res.json(
     await CompanySettings.findOneAndUpdate(
       { ownerId },
@@ -983,13 +1200,14 @@ app.put('/api/settings/company', requireAuth, async (req, res) => {
   );
 });
 app.get('/api/settings/ai', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const settings = await CompanySettings.findOne({ ownerId })
     .select('openAiApiKeyEncrypted geminiApiKeyEncrypted aiProvider')
     .lean();
   const openAiKey = decryptSecret(settings?.openAiApiKeyEncrypted);
   const geminiKey = decryptSecret(settings?.geminiApiKeyEncrypted);
-  const maskKey = (key: string) => key ? `${key.slice(0, 7)}...${key.slice(-4)}` : '';
+  const maskKey = (key: string) =>
+    key ? `${key.slice(0, 7)}...${key.slice(-4)}` : '';
   return res.json({
     provider: settings?.aiProvider ?? 'openai',
     providers: {
@@ -1005,17 +1223,24 @@ app.get('/api/settings/ai', requireAuth, async (req, res) => {
   });
 });
 app.put('/api/settings/ai', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const legacyRequest = req.body?.provider === undefined;
   const apiKey = String(req.body?.apiKey ?? '').trim();
   const provider = req.body?.provider ?? 'openai';
   if (provider !== 'openai' && provider !== 'gemini')
-    return res.status(400).json({ message: 'Selecione um provedor de IA válido.' });
+    return res
+      .status(400)
+      .json({ message: 'Selecione um provedor de IA válido.' });
   if (apiKey && provider === 'openai' && !apiKey.startsWith('sk-'))
-    return res.status(400).json({ message: 'A chave da OpenAI parece inválida.' });
+    return res
+      .status(400)
+      .json({ message: 'A chave da OpenAI parece inválida.' });
   if (apiKey.length > 512)
-    return res.status(400).json({ message: 'A chave da IA excede o tamanho permitido.' });
-  const keyField = provider === 'gemini' ? 'geminiApiKeyEncrypted' : 'openAiApiKeyEncrypted';
+    return res
+      .status(400)
+      .json({ message: 'A chave da IA excede o tamanho permitido.' });
+  const keyField =
+    provider === 'gemini' ? 'geminiApiKeyEncrypted' : 'openAiApiKeyEncrypted';
   const settings = await CompanySettings.findOneAndUpdate(
     { ownerId },
     {
@@ -1036,7 +1261,8 @@ app.put('/api/settings/ai', requireAuth, async (req, res) => {
   ).lean();
   const storedOpenAiKey = decryptSecret(settings?.openAiApiKeyEncrypted);
   const storedGeminiKey = decryptSecret(settings?.geminiApiKeyEncrypted);
-  const maskKey = (key: string) => key ? `${key.slice(0, 7)}...${key.slice(-4)}` : '';
+  const maskKey = (key: string) =>
+    key ? `${key.slice(0, 7)}...${key.slice(-4)}` : '';
   return res.json({
     provider,
     providers: {
@@ -1052,7 +1278,7 @@ app.put('/api/settings/ai', requireAuth, async (req, res) => {
   });
 });
 app.get('/api/appointments', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const filter: Record<string, unknown> = { ownerId };
   const dateRange = parseDateRange(req.query.from, req.query.to);
   if (!dateRange)
@@ -1069,40 +1295,34 @@ app.get('/api/appointments', requireAuth, async (req, res) => {
   );
 });
 app.post('/api/appointments', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const input = parseAppointmentInput(req.body);
   if (!input)
-    return res
-      .status(400)
-      .json({
-        message:
-          'Informe cliente, título e data e hora válidos para o agendamento.',
-      });
+    return res.status(400).json({
+      message:
+        'Informe cliente, título e data e hora válidos para o agendamento.',
+    });
   const customer = await Customer.findOne({ _id: input.customerId, ownerId })
     .select('_id name')
     .lean();
   if (!customer)
     return res.status(404).json({ message: 'Cliente não encontrado.' });
-  return res
-    .status(201)
-    .json(
-      await Appointment.create({
-        ...input,
-        ownerId,
-        customerName: customer.name,
-      })
-    );
+  return res.status(201).json(
+    await Appointment.create({
+      ...input,
+      ownerId,
+      customerName: customer.name,
+    })
+  );
 });
 app.put('/api/appointments/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const input = parseAppointmentInput(req.body);
   if (!input)
-    return res
-      .status(400)
-      .json({
-        message:
-          'Informe cliente, título e data e hora válidos para o agendamento.',
-      });
+    return res.status(400).json({
+      message:
+        'Informe cliente, título e data e hora válidos para o agendamento.',
+    });
   const customer = await Customer.findOne({ _id: input.customerId, ownerId })
     .select('_id name')
     .lean();
@@ -1118,19 +1338,19 @@ app.put('/api/appointments/:id', requireAuth, async (req, res) => {
     : res.status(404).json({ message: 'Agendamento não encontrado.' });
 });
 app.delete('/api/appointments/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const result = await Appointment.deleteOne({ _id: req.params.id, ownerId });
   return result.deletedCount
     ? res.status(204).send()
     : res.status(404).json({ message: 'Agendamento não encontrado.' });
 });
 app.get('/api/quotes', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   return res.json(await Quote.find({ ownerId }).sort({ number: -1 }).lean());
 });
 app.post('/api/quotes', requireAuth, async (req, res) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const last = await Quote.findOne({ ownerId })
       .sort({ number: -1 })
       .select('number')
@@ -1140,15 +1360,13 @@ app.post('/api/quotes', requireAuth, async (req, res) => {
       return res
         .status(400)
         .json({ message: 'Cliente e pelo menos um item são obrigatórios.' });
-    return res
-      .status(201)
-      .json(
-        await Quote.create({
-          ...body,
-          ownerId,
-          number: (last?.number ?? 0) + 1,
-        })
-      );
+    return res.status(201).json(
+      await Quote.create({
+        ...body,
+        ownerId,
+        number: (last?.number ?? 0) + 1,
+      })
+    );
   } catch {
     return res
       .status(400)
@@ -1156,7 +1374,7 @@ app.post('/api/quotes', requireAuth, async (req, res) => {
   }
 });
 app.put('/api/quotes/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quote = await Quote.findOneAndUpdate(
     { _id: req.params.id, ownerId, status: { $in: ['draft', 'pending'] } },
     { $set: req.body },
@@ -1164,25 +1382,34 @@ app.put('/api/quotes/:id', requireAuth, async (req, res) => {
   );
   return quote
     ? res.json(quote)
-    : res
-        .status(404)
-        .json({
-          message: 'Orçamento não encontrado ou não pode mais ser editado.',
-        });
+    : res.status(404).json({
+        message: 'Orçamento não encontrado ou não pode mais ser editado.',
+      });
 });
 app.delete('/api/quotes/:id', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
-  const quote = await Quote.findOne({ _id: req.params.id, ownerId }).select('_id status').lean();
-  if (!quote) return res.status(404).json({ message: 'Orçamento não encontrado.' });
-  if (quote.status === 'approved' || await Sale.exists({ ownerId, quoteId: String(quote._id) }))
-    return res.status(409).json({ message: 'Orçamentos aprovados ou vinculados a uma venda não podem ser excluídos.' });
+  const ownerId = await resolveOwnerId((req as any).userId as string);
+  const quote = await Quote.findOne({ _id: req.params.id, ownerId })
+    .select('_id status')
+    .lean();
+  if (!quote)
+    return res.status(404).json({ message: 'Orçamento não encontrado.' });
+  if (
+    quote.status === 'approved' ||
+    (await Sale.exists({ ownerId, quoteId: String(quote._id) }))
+  )
+    return res
+      .status(409)
+      .json({
+        message:
+          'Orçamentos aprovados ou vinculados a uma venda não podem ser excluídos.',
+      });
   const result = await Quote.deleteOne({ _id: quote._id, ownerId });
   return result.deletedCount
     ? res.status(204).send()
     : res.status(404).json({ message: 'Orçamento não encontrado.' });
 });
 app.get('/api/quotes/follow-ups', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quotes = await Quote.find({
     ownerId,
     status: 'pending',
@@ -1208,7 +1435,7 @@ app.get('/api/quotes/follow-ups', requireAuth, async (req, res) => {
   );
 });
 app.post('/api/quotes/:id/sent', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quote = await Quote.findOneAndUpdate(
     { _id: req.params.id, ownerId, status: { $in: ['draft', 'pending'] } },
     { $set: { sentAt: new Date(), status: 'pending' } },
@@ -1216,14 +1443,12 @@ app.post('/api/quotes/:id/sent', requireAuth, async (req, res) => {
   );
   return quote
     ? res.json(quote)
-    : res
-        .status(404)
-        .json({
-          message: 'Orçamento não encontrado ou não pode mais ser enviado.',
-        });
+    : res.status(404).json({
+        message: 'Orçamento não encontrado ou não pode mais ser enviado.',
+      });
 });
 app.post('/api/quotes/:id/approve', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   const quote = await Quote.findOne({ _id: req.params.id, ownerId });
   if (!quote)
     return res.status(404).json({ message: 'Orçamento não encontrado.' });
@@ -1253,12 +1478,12 @@ app.post('/api/quotes/:id/approve', requireAuth, async (req, res) => {
   return res.status(201).json(sale);
 });
 app.get('/api/sales', requireAuth, async (req, res) => {
-  const ownerId = (req as any).userId as string;
+  const ownerId = await resolveOwnerId((req as any).userId as string);
   return res.json(await Sale.find({ ownerId }).sort({ createdAt: -1 }).lean());
 });
 app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
   try {
-    const ownerId = (req as any).userId as string;
+    const ownerId = await resolveOwnerId((req as any).userId as string);
     const {
       paymentMethod,
       downPaymentCents,
@@ -1292,11 +1517,9 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
       downPaymentCents !== undefined &&
       Number(downPaymentCents) !== paymentSplit.downPaymentCents
     ) {
-      return res
-        .status(400)
-        .json({
-          message: 'A entrada deve corresponder a 50% do total da venda.',
-        });
+      return res.status(400).json({
+        message: 'A entrada deve corresponder a 50% do total da venda.',
+      });
     }
     const parsedInstallmentCount = Number(installmentCount);
     if (
@@ -1304,11 +1527,9 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
       parsedInstallmentCount < 1 ||
       parsedInstallmentCount > 120
     ) {
-      return res
-        .status(400)
-        .json({
-          message: 'A quantidade de parcelas deve estar entre 1 e 120.',
-        });
+      return res.status(400).json({
+        message: 'A quantidade de parcelas deve estar entre 1 e 120.',
+      });
     }
 
     const firstDueDate =
@@ -1321,11 +1542,9 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
       Number.isNaN(firstDueDate.getTime()) ||
       firstDueDate.toISOString().slice(0, 10) !== dueDate
     ) {
-      return res
-        .status(400)
-        .json({
-          message: 'Informe uma data válida para o pagamento do saldo.',
-        });
+      return res.status(400).json({
+        message: 'Informe uma data válida para o pagamento do saldo.',
+      });
     }
     let installments: ReturnType<typeof createInstallments> = [];
     try {
