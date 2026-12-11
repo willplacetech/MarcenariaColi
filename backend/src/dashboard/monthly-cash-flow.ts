@@ -22,12 +22,14 @@ function dateKey(date: Date) {
 }
 
 export function buildMonthlyCashFlowSeries(
-  month: Date,
+  // Data de referência (hoje): define o mês exibido e o dia em que os
+  // vencidos entram como exigíveis.
+  referenceDate: Date,
   realizedRows: readonly MonthlyCashFlowAggregateRow[],
   forecastRows: readonly MonthlyCashFlowAggregateRow[],
 ): MonthlyCashFlowDay[] {
-  const year = month.getUTCFullYear();
-  const monthIndex = month.getUTCMonth();
+  const year = referenceDate.getUTCFullYear();
+  const monthIndex = referenceDate.getUTCMonth();
   const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
   const days = Array.from({ length: daysInMonth }, (_, index) => ({
     date: dateKey(new Date(Date.UTC(year, monthIndex, index + 1))),
@@ -45,8 +47,12 @@ export function buildMonthlyCashFlowSeries(
     if (row._id.type === 'receivable') day.realizedReceivableCents += row.total;
     else day.realizedPayableCents += row.total;
   }
+  // Previsto vencido (antes de hoje, inclusive de meses anteriores) é
+  // exigível hoje: entra no dia de hoje do mês, não some do fluxo.
+  const todayKey = dateKey(referenceDate);
+  const overdueDay = daysByDate.get(todayKey) ?? days[0];
   for (const row of forecastRows) {
-    const day = daysByDate.get(row._id.date);
+    const day = row._id.date < todayKey ? overdueDay : daysByDate.get(row._id.date);
     if (!day) continue;
 
     if (row._id.type === 'receivable') day.forecastReceivableCents += row.total;

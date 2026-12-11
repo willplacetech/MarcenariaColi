@@ -1,6 +1,6 @@
 # Integração Mimo — ler boleto por foto
 
-Fluxo: o cliente fotografa o boleto → envia para a sua própria Muse → a Muse lê descrição, valor e vencimento → a Muse envia para a API da Marcenaria Coli → o lançamento "a pagar" aparece no Financeiro.
+Fluxo: o cliente fotografa o boleto → envia para a sua própria Muse → a Muse lê descrição, valor e vencimento → a Muse envia para a API da Marcenaria Coli → o lançamento aparece no Financeiro — "a pagar" por padrão, ou "a receber" se a Muse enviar `"type": "receivable"` (boleto que a Coli emitiu para um cliente).
 
 ## 1. Gerar a chave (uma única vez)
 
@@ -39,7 +39,9 @@ X-Api-Key: <a chave gerada no passo 1>
 
 - `amount` em reais (ex.: 478 = R$ 478,00) ou `amountCents` em centavos.
 - `dueDate` no formato AAAA-MM-DD.
-- Resposta `201` = lançamento criado como "A pagar", em aberto.
+- `type` (opcional): `"payable"` (a pagar, padrão) ou `"receivable"` (a receber). Os aliases `"a_pagar"` e `"a_receber"` também são aceitos.
+- Resposta `201` = lançamento criado em aberto, do tipo enviado.
+- Resposta `409` = já existe lançamento com mesma descrição, valor e vencimento (o boleto já tinha sido enviado) — nada é duplicado, e a resposta traz o lançamento existente em `transaction`. Não reenvie.
 - Erros: `401` chave inválida, `503` integração não configurada no Render, `404` e-mail da conta não encontrado, `400` dados inválidos.
 
 ## Se a chave vazar

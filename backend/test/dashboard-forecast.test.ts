@@ -75,3 +75,38 @@ test('returns 29 days for leap-year February', () => {
   assert.equal(series.length, 29);
   assert.equal(series[28].date, '2028-02-29');
 });
+
+test('overdue open accounts enter the 30-day forecast on the first day', () => {
+  const forecast = buildForecastSeries(new Date(Date.UTC(2026, 11, 11)), [
+    { _id: { date: '2026-11-20', type: 'payable' }, total: 47800 },
+    { _id: { date: '2026-12-01', type: 'receivable' }, total: 100000 },
+    { _id: { date: '2026-12-20', type: 'payable' }, total: 5000 },
+  ]);
+  assert.deepEqual(forecast[0], {
+    date: '2026-12-11',
+    receivableCents: 100000,
+    payableCents: 47800,
+  });
+  assert.equal(forecast[9].payableCents, 5000);
+});
+
+test('overdue forecast enters the monthly cash flow on the reference day', () => {
+  const series = buildMonthlyCashFlowSeries(
+    new Date('2026-12-11T00:00:00.000Z'),
+    [],
+    [
+      { _id: { date: '2026-11-20', type: 'payable' }, total: 47800 },
+      { _id: { date: '2026-12-01', type: 'receivable' }, total: 100000 },
+      { _id: { date: '2026-12-20', type: 'payable' }, total: 5000 },
+      { _id: { date: '2027-01-05', type: 'payable' }, total: 9000 },
+    ],
+  );
+  assert.equal(series[10].date, '2026-12-11');
+  assert.equal(series[10].forecastPayableCents, 47800);
+  assert.equal(series[10].forecastReceivableCents, 100000);
+  assert.equal(series[19].forecastPayableCents, 5000);
+  assert.equal(
+    series.reduce((total, day) => total + day.forecastPayableCents, 0),
+    52800,
+  );
+});

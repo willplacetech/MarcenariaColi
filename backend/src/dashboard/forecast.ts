@@ -28,7 +28,9 @@ export function buildForecastSeries(startDate: Date, rows: readonly ForecastAggr
   const daysByDate = new Map(days.map(day => [day.date, day]));
 
   for (const row of rows) {
-    const day = daysByDate.get(row._id.date);
+    // Contas vencidas continuam exigíveis: entram no primeiro dia (hoje),
+    // em vez de sumirem da projeção de 30 dias.
+    const day = row._id.date < days[0].date ? days[0] : daysByDate.get(row._id.date);
     if (!day) continue;
 
     if (row._id.type === 'receivable') day.receivableCents += row.total;

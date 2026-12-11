@@ -29,9 +29,19 @@ import {
   splitSalePayment,
 } from './finance/installments.js';
 import {
+  BOLETO_PROMPT,
   createBoletoFileDataUrl,
+  createBoletoInputContent,
+  createGeminiBoletoRequest,
   MAX_BOLETO_FILE_SIZE_BYTES,
+  parseGeminiBoletoResponse,
+  parseOpenAiBoletoResponse,
+  type ParsedBoleto,
 } from './finance/boleto-input.js';
+import {
+  mimoBoletoDuplicateFilter,
+  parseMimoBoletoInput,
+} from './finance/mimo-boleto-input.js';
 import { parseTransactionUpdateInput } from './finance/transaction-input.js';
 import { Sale } from './models/Sale.js';
 import { Transaction } from './models/Transaction.js';
@@ -189,8 +199,6 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
   const monthEnd = new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999)
   );
-  const monthForecastStart =
-    startOfToday > monthStart ? startOfToday : monthStart;
   const horizonEnd = (days: number) => {
     const end = new Date(startOfToday);
     end.setUTCDate(end.getUTCDate() + days - 1);
@@ -255,7 +263,8 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
         $match: {
           ownerId,
           status: 'open',
-          dueDate: { $gte: startOfToday, $lte: next30Days },
+          // Sem piso de data: vencidos entram na projeção (exigíveis hoje).
+          dueDate: { $lte: next30Days },
         },
       },
       {
@@ -303,7 +312,8 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
         $match: {
           ownerId,
           status: 'open',
-          dueDate: { $gte: monthForecastStart, $lte: monthEnd },
+          // Sem piso de data: vencidos entram no fluxo do mês (hoje).
+          dueDate: { $lte: monthEnd },
         },
       },
       {
@@ -965,6 +975,7 @@ app.post('/api/transactions', requireAuth, async (req, res) => {
 
     const existingTransaction = await Transaction.findOne({
       ownerId,
+      type,
       description: String(description).trim(),
       amountCents: Number(amountCents),
       dueDate: new Date(String(dueDate)),
@@ -1050,6 +1061,75 @@ app.post('/api/transactions/:id/pay', requireAuth, async (req, res) => {
         .status(404)
         .json({ message: 'Lançamento não encontrado ou já baixado.' });
 });
+// Leitura de boleto por IA: usa o provedor/chave configurados em
+// Configurações > Integração com IA (ou as variáveis de ambiente).
+// Sem chave configurada, devolve o diagnóstico para preenchimento manual.
+async function readBoletoWithAi(
+  ownerId: string,
+  boletoDataUrl: string
+): Promise<{ boleto: ParsedBoleto; provider: 'openai' | 'gemini' } | null> {
+  const settings = await CompanySettings.findOne({ ownerId })
+    .select('openAiApiKeyEncrypted geminiApiKeyEncrypted aiProvider')
+    .lean();
+  const keys = {
+    openai: decryptSecret(settings?.openAiApiKeyEncrypted) || process.env.OPENAI_API_KEY?.trim() || '',
+    gemini: decryptSecret(settings?.geminiApiKeyEncrypted) || process.env.GEMINI_API_KEY?.trim() || '',
+  };
+  const preferred = settings?.aiProvider === 'gemini' ? 'gemini' : 'openai';
+  const provider = keys[preferred] ? preferred : preferred === 'gemini' ? 'openai' : 'gemini';
+  const apiKey = keys[provider];
+  if (!apiKey) return null;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  try {
+    const response =
+      provider === 'gemini'
+        ? await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash'}:generateContent`,
+            {
+              method: 'POST',
+              signal: controller.signal,
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+              body: JSON.stringify(createGeminiBoletoRequest(boletoDataUrl)),
+            }
+          )
+        : await fetch('https://api.openai.com/v1/responses', {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({
+              model: process.env.OPENAI_VISION_MODEL?.trim() || 'gpt-4o-mini',
+              input: [
+                {
+                  role: 'user',
+                  content: [
+                    { type: 'input_text', text: BOLETO_PROMPT },
+                    createBoletoInputContent(boletoDataUrl),
+                  ],
+                },
+              ],
+            }),
+          });
+    if (!response.ok) {
+      throw new Error(
+        `O provedor de IA (${provider}) recusou a leitura (HTTP ${response.status}). Confira a chave em Configurações.`
+      );
+    }
+    const payload = await response.json();
+    const boleto =
+      provider === 'gemini'
+        ? parseGeminiBoletoResponse(payload)
+        : parseOpenAiBoletoResponse(payload);
+    return { boleto, provider };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 app.post(
   '/api/transactions/read-boleto',
   requireAuth,
@@ -1065,11 +1145,19 @@ app.post(
         name: file.originalname,
         buffer: file.buffer,
       });
+      const ownerId = await resolveOwnerId((req as any).userId as string);
+      const result = await readBoletoWithAi(ownerId, boletoDataUrl);
+      if (!result) {
+        return res.json({
+          description: '',
+          amount: null,
+          dueDate: null,
+          diagnostic: `Arquivo processado com sucesso: ${file.originalname} (${file.mimetype}), tamanho: ${Math.round(file.size / 1024)}KB. Nenhuma chave de IA configurada — preencha os dados manualmente ou configure em Configurações > Integração com IA.`,
+        });
+      }
       return res.json({
-        description: '',
-        amount: null,
-        dueDate: null,
-        diagnostic: `Arquivo processado com sucesso: ${file.originalname} (${file.mimetype}), tamanho: ${Math.round(file.size / 1024)}KB. Preencha os dados manualmente.`,
+        ...result.boleto,
+        diagnostic: `Boleto lido com IA (${result.provider}). Confira os dados antes de salvar.`,
       });
     } catch (error) {
       const err =
@@ -1090,7 +1178,9 @@ function isValidMimoApiKey(provided: unknown): boolean {
 }
 
 // Endpoint da integração com a Mimo: o cliente fotografa o boleto, a Mimo
-// lê os dados da foto e envia aqui para criar o lançamento "a pagar".
+// lê os dados da foto e envia aqui para criar o lançamento (a pagar por
+// padrão; "type": "receivable" para boleto a receber). Reenviar o mesmo
+// boleto devolve 409 sem duplicar.
 // Autenticação por chave de integração (X-Api-Key), não por JWT de usuário.
 app.post('/api/integrations/mimo/boleto', async (req, res) => {
   if (!process.env.MIMO_API_KEY?.trim())
@@ -1117,54 +1207,43 @@ app.post('/api/integrations/mimo/boleto', async (req, res) => {
       return res
         .status(404)
         .json({ message: 'Conta não encontrada para o e-mail informado.' });
-    const description = String(body.description ?? '').trim();
-    const amountCents =
-      typeof body.amountCents === 'number'
-        ? body.amountCents
-        : typeof body.amount === 'number'
-          ? Math.round(body.amount * 100)
-          : Number.NaN;
-    const dueDateText = typeof body.dueDate === 'string' ? body.dueDate : '';
-    const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(dueDateText)
-      ? new Date(`${dueDateText}T00:00:00.000Z`)
-      : new Date(Number.NaN);
-    const validDate =
-      !Number.isNaN(dueDate.getTime()) &&
-      dueDate.toISOString().slice(0, 10) === dueDateText;
-    const paymentMethod = [
-      'pix',
-      'boleto',
-      'transfer',
-      'cash',
-      'card',
-      'other',
-    ].includes(String(body.paymentMethod ?? ''))
-      ? String(body.paymentMethod)
-      : 'boleto';
-    if (
-      !description ||
-      !Number.isSafeInteger(amountCents) ||
-      amountCents <= 0 ||
-      !validDate
-    )
+
+    let input;
+    try {
+      input = parseMimoBoletoInput(body);
+    } catch (error) {
       return res.status(400).json({
-        message: 'Informe descrição, valor e vencimento (AAAA-MM-DD) válidos.',
+        message:
+          error instanceof RangeError
+            ? error.message
+            : 'Informe descrição, valor e vencimento (AAAA-MM-DD) válidos.',
       });
+    }
+
+    const ownerId = await resolveOwnerId(String(owner._id));
+    const existing = await Transaction.findOne(
+      mimoBoletoDuplicateFilter(ownerId, input)
+    ).lean();
+    if (existing) {
+      return res.status(409).json({
+        message:
+          'Já existe um lançamento com esta descrição, valor e data de vencimento. O boleto não foi duplicado.',
+        transaction: existing,
+      });
+    }
+
     const transaction = await Transaction.create({
-      ownerId: await resolveOwnerId(String(owner._id)),
-      type: 'payable',
-      description,
-      amountCents,
-      dueDate,
-      notes: typeof body.notes === 'string' ? body.notes.trim() : '',
-      accountId:
-        typeof body.accountId === 'string' ? body.accountId.trim() : '',
-      costCenterId:
-        typeof body.costCenterId === 'string' ? body.costCenterId.trim() : '',
-      contactName:
-        typeof body.contactName === 'string' ? body.contactName.trim() : '',
+      ownerId,
+      type: input.type,
+      description: input.description,
+      amountCents: input.amountCents,
+      dueDate: input.dueDate,
+      notes: input.notes,
+      accountId: input.accountId,
+      costCenterId: input.costCenterId,
+      contactName: input.contactName,
       customerId: '',
-      paymentMethod,
+      paymentMethod: input.paymentMethod,
       recurrence: 'none',
     });
     return res.status(201).json(transaction);

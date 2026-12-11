@@ -23,6 +23,10 @@ services:
         sync: false
       - key: OPENAI_VISION_MODEL
         value: gpt-4o-mini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
       - key: MIMO_API_KEY
         sync: false
       - key: MIMO_OWNER_EMAIL
