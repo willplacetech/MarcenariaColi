@@ -42,7 +42,8 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
 }
 export type DashboardForecastDay = { date: string; receivableCents: number; payableCents: number };
 export type DashboardCashFlowDay = { date: string; realizedReceivableCents: number; realizedPayableCents: number; forecastReceivableCents: number; forecastPayableCents: number };
-export type DashboardSummary = { pendingQuotes: number; pendingQuotesCount: number; billedSales: number; receivable: number; payable: number; receivableNext30Days: number; payableNext30Days: number; forecastNext30Days?: DashboardForecastDay[]; cashFlowMonth?: DashboardCashFlowDay[]; overdue: number; checks: number; realizedBalance: number };
+export type DashboardProjection = { days30: number; days60: number; days90: number };
+export type DashboardSummary = { pendingQuotes: number; pendingQuotesCount: number; billedSales: number; receivable: number; payable: number; receivableNext30Days: number; payableNext30Days: number; forecastNext30Days?: DashboardForecastDay[]; cashFlowMonth?: DashboardCashFlowDay[]; projections?: { pendingQuotes: DashboardProjection; receivable: DashboardProjection; billedSales: DashboardProjection; payable: DashboardProjection }; overdue: number; checks: number; realizedBalance: number };
 
 function isForecastDay(value: unknown): value is DashboardForecastDay {
   if (typeof value !== 'object' || value === null) return false;
@@ -88,5 +89,21 @@ export function isDashboardSummary(value: unknown): value is DashboardSummary {
     && cashFlow.length <= 31
     && cashFlow.every(isCashFlowDay)
   );
-  return hasValidMetrics && hasValidForecast && hasValidCashFlow;
+  const projections = summary.projections;
+  const isProjection = (value: unknown) => {
+    if (typeof value !== 'object' || value === null) return false;
+    const projection = value as Record<string, unknown>;
+    return ['days30', 'days60', 'days90'].every(
+      key => typeof projection[key] === 'number' && Number.isFinite(projection[key])
+    );
+  };
+  const hasValidProjections = projections === undefined || (
+    typeof projections === 'object'
+    && projections !== null
+    && isProjection((projections as Record<string, unknown>).pendingQuotes)
+    && isProjection((projections as Record<string, unknown>).receivable)
+    && isProjection((projections as Record<string, unknown>).billedSales)
+    && isProjection((projections as Record<string, unknown>).payable)
+  );
+  return hasValidMetrics && hasValidForecast && hasValidCashFlow && hasValidProjections;
 }

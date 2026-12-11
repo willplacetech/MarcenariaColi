@@ -50,6 +50,10 @@
 .history-button{border:1px solid #eadbca;background:#f8f1e9;color:#8a5f3b;border-radius:7px;padding:7px 9px;display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}.history-card{width:min(760px,100%);max-height:85vh;overflow:auto}.history-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:15px 0}.history-summary>div{background:#f8f4ef;border-radius:8px;padding:12px;display:grid;gap:4px}.history-summary small{font-size:10px;color:#8e8175}.history-summary strong{font-size:20px;color:#7e5737}.history-section{border-top:1px solid #eee8e1;padding-top:12px;margin-top:15px}.history-section h4{font-size:13px;margin:0 0 8px}.history-section>p{font-size:11px;color:#999}.history-row{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;border-bottom:1px solid #f0eee9;padding:10px 0;font-size:11px}.history-row strong{font-size:12px}.history-row small{color:#8e8175}
 @media(max-width:700px){.history-row{grid-template-columns:1fr auto}.history-row small{grid-column:1/-1}}
 
+.metric-projection{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid #f0eee9}
+.metric-projection>span:first-child{grid-column:1/-1;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#a3a09a;font-weight:700}
+.metric-projection span{font-size:10px;color:#a3a09a;display:grid;gap:2px}
+.metric-projection strong{font-size:13px;letter-spacing:-.02em;color:#4f4b46}
 .metric-card .projection-link{display:inline-flex;align-items:center;gap:3px;margin-top:12px;padding:0;border:0;background:none;color:#8a5f3b;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
 .projection-link:hover{text-decoration:underline}
 .calendar-panel{margin-top:16px;scroll-margin-top:18px}
@@ -70,6 +74,12 @@
 .calendar-months{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .calendar-month-view{min-width:0}
 .calendar-month-view h4{margin:0;padding:8px 2px;color:#62584f;font-size:12px;text-align:center;text-transform:capitalize}
+.calendar-month-totals{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 8px;padding:0 2px 8px;font-size:11px}
+.calendar-month-totals .total-receivable{color:#4d946b;font-weight:600}
+.calendar-month-totals .total-payable{color:#bf7c36;font-weight:600}
+.calendar-month-totals .total-balance{font-weight:700}
+.calendar-month-totals .total-balance.positive{color:#4d946b}
+.calendar-month-totals .total-balance.negative{color:#b3261e}
 .calendar-weekdays{color:#999;font-size:10px;text-align:center}
 .calendar-weekdays span{padding:9px 2px}
 .calendar-grid{border-top:1px solid #ebe9e4;border-left:1px solid #ebe9e4}

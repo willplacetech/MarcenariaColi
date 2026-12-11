@@ -41,6 +41,19 @@ import { requireAuth } from './middleware/auth.js';
 import { resolveOwnerId } from './utils/owner.js';
 
 type TransactionTotalsRow = { _id: 'receivable' | 'payable'; total: number };
+type ProjectionTotalsRow = {
+  _id: null;
+  days30: number;
+  days60: number;
+  days90: number;
+};
+type ProjectionTransactionRow = {
+  _id: 'receivable' | 'payable';
+  days30: number;
+  days60: number;
+  days90: number;
+  overdue: number;
+};
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
@@ -178,9 +191,20 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
   );
   const monthForecastStart =
     startOfToday > monthStart ? startOfToday : monthStart;
-  const next30Days = new Date(startOfToday);
-  next30Days.setUTCDate(next30Days.getUTCDate() + 29);
-  next30Days.setUTCHours(23, 59, 59, 999);
+  const horizonEnd = (days: number) => {
+    const end = new Date(startOfToday);
+    end.setUTCDate(end.getUTCDate() + days - 1);
+    end.setUTCHours(23, 59, 59, 999);
+    return end;
+  };
+  const trailingStart = (days: number) => {
+    const start = new Date(startOfToday);
+    start.setUTCDate(start.getUTCDate() - (days - 1));
+    return start;
+  };
+  const next30Days = horizonEnd(30);
+  const end60Days = horizonEnd(60);
+  const end90Days = horizonEnd(90);
 
   const [
     pendingQuotesCount,
@@ -191,6 +215,9 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
     monthRealizedRows,
     monthForecastRows,
     realizedPeriodRows,
+    projectionTransactionRows,
+    projectionQuoteRows,
+    projectionBilledRows,
   ] = await Promise.all([
     Quote.countDocuments({
       ownerId,
@@ -299,6 +326,99 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
       { $match: { ownerId, status: 'paid', paidAt: { $gte: from, $lte: to } } },
       { $group: { _id: '$type', total: { $sum: '$amountCents' } } },
     ]),
+    // Projeções 30/60/90 dias dos cards. A receber/a pagar: contas abertas
+    // com vencimento até o horizonte, incluindo as já vencidas (exigíveis).
+    Transaction.aggregate<ProjectionTransactionRow>([
+      {
+        $match: { ownerId, status: 'open', dueDate: { $lte: end90Days } },
+      },
+      {
+        $group: {
+          _id: '$type',
+          days30: {
+            $sum: {
+              $cond: [{ $lte: ['$dueDate', next30Days] }, '$amountCents', 0],
+            },
+          },
+          days60: {
+            $sum: {
+              $cond: [{ $lte: ['$dueDate', end60Days] }, '$amountCents', 0],
+            },
+          },
+          days90: { $sum: '$amountCents' },
+          overdue: {
+            $sum: {
+              $cond: [{ $lt: ['$dueDate', startOfToday] }, '$amountCents', 0],
+            },
+          },
+        },
+      },
+    ]),
+    // Orçamentos pendentes pela data de validade (emissão + validade).
+    Quote.aggregate<ProjectionTotalsRow>([
+      { $match: { ownerId, status: 'pending' } },
+      {
+        $addFields: {
+          expiresAt: {
+            $add: [
+              '$issueDate',
+              { $multiply: [{ $ifNull: ['$validityDays', 10] }, 86400000] },
+            ],
+          },
+        },
+      },
+      { $match: { expiresAt: { $lte: end90Days } } },
+      {
+        $group: {
+          _id: null,
+          days30: {
+            $sum: {
+              $cond: [{ $lte: ['$expiresAt', next30Days] }, '$finalCents', 0],
+            },
+          },
+          days60: {
+            $sum: {
+              $cond: [{ $lte: ['$expiresAt', end60Days] }, '$finalCents', 0],
+            },
+          },
+          days90: { $sum: '$finalCents' },
+        },
+      },
+    ]),
+    // Vendas faturadas: últimos 30/60/90 dias (realizado, não projeção).
+    Sale.aggregate<ProjectionTotalsRow>([
+      {
+        $match: {
+          ownerId,
+          status: 'billed',
+          billedAt: { $gte: trailingStart(90) },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          days30: {
+            $sum: {
+              $cond: [
+                { $gte: ['$billedAt', trailingStart(30)] },
+                '$totalCents',
+                0,
+              ],
+            },
+          },
+          days60: {
+            $sum: {
+              $cond: [
+                { $gte: ['$billedAt', trailingStart(60)] },
+                '$totalCents',
+                0,
+              ],
+            },
+          },
+          days90: { $sum: '$totalCents' },
+        },
+      },
+    ]),
   ]);
   const forecastNext30Days = buildForecastSeries(startOfToday, forecastRows);
   const cashFlowMonth = buildMonthlyCashFlowSeries(
@@ -312,6 +432,23 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
       payableCents: totals.payableCents + day.payableCents,
     }),
     { receivableCents: 0, payableCents: 0 }
+  );
+  const projectionFor = (type: 'receivable' | 'payable') => {
+    const row = projectionTransactionRows.find((item) => item._id === type);
+    return {
+      days30: (row?.days30 ?? 0) / 100,
+      days60: (row?.days60 ?? 0) / 100,
+      days90: (row?.days90 ?? 0) / 100,
+    };
+  };
+  const totalsProjection = (row?: ProjectionTotalsRow) => ({
+    days30: (row?.days30 ?? 0) / 100,
+    days60: (row?.days60 ?? 0) / 100,
+    days90: (row?.days90 ?? 0) / 100,
+  });
+  const overdueCents = projectionTransactionRows.reduce(
+    (sum, row) => sum + (row.overdue ?? 0),
+    0
   );
 
   return res.json({
@@ -328,7 +465,13 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
     payableNext30Days: forecastTotals.payableCents / 100,
     forecastNext30Days,
     cashFlowMonth,
-    overdue: 0,
+    projections: {
+      pendingQuotes: totalsProjection(projectionQuoteRows[0]),
+      receivable: projectionFor('receivable'),
+      billedSales: totalsProjection(projectionBilledRows[0]),
+      payable: projectionFor('payable'),
+    },
+    overdue: overdueCents / 100,
     checks: 0,
     realizedBalance:
       ((realizedPeriodRows.find((item) => item._id === 'receivable')?.total ??

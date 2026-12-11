@@ -137,6 +137,17 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
     const key = item.dueDate.slice(0, 10);
     transactionsByDay.set(key, [...(transactionsByDay.get(key) ?? []), item]);
   });
+  const monthTotals = visibleMonths.map((visibleMonth) => {
+    const prefix = `${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, '0')}`;
+    let receivableCents = 0;
+    let payableCents = 0;
+    transactions.forEach((item) => {
+      if (!item.dueDate.startsWith(prefix)) return;
+      if (item.type === 'receivable') receivableCents += item.amountCents;
+      else payableCents += item.amountCents;
+    });
+    return { receivableCents, payableCents, balanceCents: receivableCents - payableCents };
+  });
   const selectedAppointments = (appointmentsByDay.get(selectedDay) ?? []).filter((item) => filter === 'all' || filter === 'appointments');
   const selectedTransactions = (transactionsByDay.get(selectedDay) ?? []).filter((item) => filter === 'all' || filter === item.type);
 
@@ -230,6 +241,11 @@ export default function DashboardCalendar({ filter, onFilterChange }: { filter: 
           return (
             <section className="calendar-month-view" key={`${visibleMonth.getFullYear()}-${visibleMonth.getMonth()}`} aria-label={monthLabel}>
               <h4>{monthLabel}</h4>
+              <div className="calendar-month-totals" aria-label={`Entradas e saídas de ${monthLabel}`}>
+                <span className="total-receivable">Entradas {money(monthTotals[monthIndex].receivableCents)}</span>
+                <span className="total-payable">Saídas {money(monthTotals[monthIndex].payableCents)}</span>
+                <span className={`total-balance ${monthTotals[monthIndex].balanceCents >= 0 ? 'positive' : 'negative'}`}>Saldo {money(monthTotals[monthIndex].balanceCents)}</span>
+              </div>
               <div className="calendar-weekdays" aria-hidden="true">{['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day) => <span key={day}>{day}</span>)}</div>
               <div className="calendar-grid" role="grid" aria-label={`Calendário de ${monthLabel}`}>
                 {daysByMonth[monthIndex].map(({ date, key, inMonth }) => {
