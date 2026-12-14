@@ -49,6 +49,7 @@ import { AccountPlan } from './models/AccountPlan.js';
 import { CostCenter } from './models/CostCenter.js';
 import { requireAuth } from './middleware/auth.js';
 import { resolveOwnerId } from './utils/owner.js';
+import { summarizeSaleSettlement } from './sales/settlement.js';
 
 type TransactionTotalsRow = { _id: 'receivable' | 'payable'; total: number };
 type ProjectionTotalsRow = {
@@ -128,6 +129,31 @@ function decryptSecret(value?: string) {
     return '';
   }
 }
+// Enriquece vendas com o selo derivado de quitação: saldo em aberto e
+// recebido somados dos lançamentos gerados no faturamento. O status
+// gravado da venda não muda (continua 'billed').
+async function withSaleSettlement<T extends { status: string; transactionIds?: string[] }>(
+  ownerId: string,
+  sales: T[]
+) {
+  const transactionIds = sales.flatMap((sale) => sale.transactionIds ?? []);
+  const transactions = transactionIds.length
+    ? await Transaction.find({ ownerId, _id: { $in: transactionIds } })
+        .select('amountCents status')
+        .lean()
+    : [];
+  const byId = new Map(transactions.map((item) => [String(item._id), item]));
+  return sales.map((sale) => ({
+    ...sale,
+    ...summarizeSaleSettlement(
+      sale.status,
+      (sale.transactionIds ?? [])
+        .map((id) => byId.get(String(id)))
+        .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    ),
+  }));
+}
+
 app.get('/api/health', (_req, res) =>
   res.json({ status: 'ok', service: 'marcenaria-api' })
 );
@@ -1335,7 +1361,7 @@ app.get('/api/customers/:id/history', requireAuth, async (req, res) => {
       .sort({ dueDate: -1, createdAt: -1 })
       .lean(),
   ]);
-  return res.json({ quotes, sales, transactions });
+  return res.json({ quotes, sales: await withSaleSettlement(ownerId, sales), transactions });
 });
 app.post('/api/customers', requireAuth, async (req, res) => {
   try {
@@ -1701,7 +1727,8 @@ app.post('/api/quotes/:id/approve', requireAuth, async (req, res) => {
 });
 app.get('/api/sales', requireAuth, async (req, res) => {
   const ownerId = await resolveOwnerId((req as any).userId as string);
-  return res.json(await Sale.find({ ownerId }).sort({ createdAt: -1 }).lean());
+  const sales = await Sale.find({ ownerId }).sort({ createdAt: -1 }).lean();
+  return res.json(await withSaleSettlement(ownerId, sales));
 });
 app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
   try {
