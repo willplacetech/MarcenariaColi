@@ -23,6 +23,7 @@ import {
   buildMonthlyCashFlowSeries,
   type MonthlyCashFlowAggregateRow,
 } from './dashboard/monthly-cash-flow.js';
+import { summarizeReceivedSales } from './dashboard/received-sales.js';
 import {
   createInstallments,
   createRecurringInstallments,
@@ -248,7 +249,7 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
   const [
     pendingQuotesCount,
     pendingTotals,
-    billedTotals,
+    receivedSalesTransactions,
     transactionTotals,
     forecastRows,
     monthRealizedRows,
@@ -256,7 +257,6 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
     realizedPeriodRows,
     projectionTransactionRows,
     projectionQuoteRows,
-    projectionBilledRows,
   ] = await Promise.all([
     Quote.countDocuments({
       ownerId,
@@ -273,16 +273,21 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
       },
       { $group: { _id: null, total: { $sum: '$finalCents' } } },
     ]),
-    Sale.aggregate([
-      {
-        $match: {
-          ownerId,
-          status: 'billed',
-          billedAt: { $gte: from, $lte: to },
-        },
+    // Vendas recebidas: lançamentos a receber já baixados, pela data da
+    // baixa. Busca cobre o período selecionado e a janela móvel de 90
+    // dias; a soma é feita em summarizeReceivedSales. O saldo ainda em
+    // aberto do orçamento/venda não entra (fica no card "A Receber").
+    Transaction.find({
+      ownerId,
+      type: 'receivable',
+      status: 'paid',
+      paidAt: {
+        $gte: new Date(Math.min(from.getTime(), trailingStart(90).getTime())),
+        $lte: new Date(Math.max(to.getTime(), now.getTime())),
       },
-      { $group: { _id: null, total: { $sum: '$totalCents' } } },
-    ]),
+    })
+      .select('type status amountCents paidAt')
+      .lean(),
     Transaction.aggregate([
       {
         $match: { ownerId, status: 'open', dueDate: { $gte: from, $lte: to } },
@@ -426,41 +431,17 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
         },
       },
     ]),
-    // Vendas faturadas: últimos 30/60/90 dias (realizado, não projeção).
-    Sale.aggregate<ProjectionTotalsRow>([
-      {
-        $match: {
-          ownerId,
-          status: 'billed',
-          billedAt: { $gte: trailingStart(90) },
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          days30: {
-            $sum: {
-              $cond: [
-                { $gte: ['$billedAt', trailingStart(30)] },
-                '$totalCents',
-                0,
-              ],
-            },
-          },
-          days60: {
-            $sum: {
-              $cond: [
-                { $gte: ['$billedAt', trailingStart(60)] },
-                '$totalCents',
-                0,
-              ],
-            },
-          },
-          days90: { $sum: '$totalCents' },
-        },
-      },
-    ]),
   ]);
+  const receivedSales = summarizeReceivedSales(
+    receivedSalesTransactions,
+    { from, to },
+    {
+      start30: trailingStart(30),
+      start60: trailingStart(60),
+      start90: trailingStart(90),
+      end: now,
+    }
+  );
   const forecastNext30Days = buildForecastSeries(startOfToday, forecastRows);
   const cashFlowMonth = buildMonthlyCashFlowSeries(
     now,
@@ -495,7 +476,7 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
   return res.json({
     pendingQuotes: (pendingTotals[0]?.total ?? 0) / 100,
     pendingQuotesCount,
-    billedSales: (billedTotals[0]?.total ?? 0) / 100,
+    billedSales: receivedSales.periodCents / 100,
     receivable:
       (transactionTotals.find((item) => item._id === 'receivable')?.total ??
         0) / 100,
@@ -509,7 +490,11 @@ app.get('/api/dashboard/summary', requireAuth, async (req, res) => {
     projections: {
       pendingQuotes: totalsProjection(projectionQuoteRows[0]),
       receivable: projectionFor('receivable'),
-      billedSales: totalsProjection(projectionBilledRows[0]),
+      billedSales: {
+        days30: receivedSales.days30Cents / 100,
+        days60: receivedSales.days60Cents / 100,
+        days90: receivedSales.days90Cents / 100,
+      },
       payable: projectionFor('payable'),
     },
     overdue: overdueCents / 100,

@@ -890,7 +890,7 @@ function Dashboard({ summary, setPage, period, setPeriod }: { summary: Dashboard
   const cards = [
     { title: 'Orcamentos', value: money(summary.pendingQuotes), note: `${summary.pendingQuotesCount} aguardando aprovacao`, Icon: FileText, tone: 'wood', projection: projections.pendingQuotes, projectionLabel: 'Validade em ate' },
     { title: 'A Receber', value: money(summary.receivableNext30Days), note: `Projecao de 30 dias | Total em aberto: ${money(summary.receivable)}`, Icon: WalletCards, tone: 'blue', filter: 'receivable' as CalendarFilter, projection: projections.receivable, projectionLabel: 'Projecao' },
-    { title: 'Vendas Faturadas', value: money(summary.billedSales), note: 'No periodo selecionado', Icon: CircleDollarSign, tone: 'green', projection: projections.billedSales, projectionLabel: 'Ultimos' },
+    { title: 'Vendas Recebidas', value: money(summary.billedSales), note: 'Recebido no periodo selecionado', Icon: CircleDollarSign, tone: 'green', projection: projections.billedSales, projectionLabel: 'Ultimos' },
     { title: 'A Pagar', value: money(summary.payableNext30Days), note: `Projecao de 30 dias | Total em aberto: ${money(summary.payable)}`, Icon: Receipt, tone: 'orange', filter: 'payable' as CalendarFilter, projection: projections.payable, projectionLabel: 'Projecao' },
   ];
   function showProjection(filter: CalendarFilter) {
