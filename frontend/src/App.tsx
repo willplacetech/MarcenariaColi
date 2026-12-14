@@ -536,11 +536,11 @@ function SalesPage() {
       <div className="billing-summary"><strong>{selectedSale.customerName}</strong><span>Total da venda: {money(selectedSale.totalCents / 100)}</span></div>
       <div className="form-grid">
         <label>Forma de pagamento<select value={billing.paymentMethod} onChange={event => setBilling({ ...billing, paymentMethod: event.target.value })}><option value="pix">PIX</option><option value="boleto">Boleto</option><option value="transfer">Transferência</option><option value="cash">Dinheiro</option><option value="card">Cartão</option><option value="other">Outro</option></select></label>
-        <label>Entrada obrigatória (50%)<input type="text" value={money(downPaymentPreview / 100)} readOnly /><small>Será lançada como a receber, com vencimento hoje.</small></label>
-        <label>Vencimento do saldo<input type="date" value={billing.dueDate} onChange={event => setBilling({ ...billing, dueDate: event.target.value })} required /><small>O saldo será lançado como conta a receber.</small></label>
+        <label>Entrada obrigatória (50%)<input type="text" value={money(downPaymentPreview / 100)} readOnly /><small>Será lançada como recebida hoje (50% à vista).</small></label>
+        <label>Vencimento do saldo (entrega/instalação)<input type="date" value={billing.dueDate} onChange={event => setBilling({ ...billing, dueDate: event.target.value })} required /><small>O restante será lançado como a receber, para a entrega/instalação.</small></label>
         <label>Parcelas do saldo<input type="number" min="1" max="120" step="1" value={billing.installmentCount} onChange={event => setBilling({ ...billing, installmentCount: event.target.value })} required /><small>De 1 a 120 parcelas mensais.</small></label>
       </div>
-      <div className="billing-totals"><span>Entrada a receber: <strong>{money(downPaymentPreview / 100)}</strong></span><span>Saldo a receber: <strong>{money(balancePreview / 100)}</strong></span></div>
+      <div className="billing-totals"><span>Entrada recebida: <strong>{money(downPaymentPreview / 100)}</strong></span><span>Restante a receber na entrega: <strong>{money(balancePreview / 100)}</strong></span></div>
       <div className="modal-actions"><button type="button" className="secondary" onClick={() => setSelectedSale(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? 'Faturando...' : 'Confirmar faturamento'}</button></div>
     </form></div>}
   </main>;

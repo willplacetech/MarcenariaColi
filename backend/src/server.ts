@@ -1816,20 +1816,24 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
       .sort({ code: 1 })
       .lean();
     const transactionIds: string[] = [];
-    const entryDueDate = new Date();
+    // Regra da marcenaria: 50% à vista na aprovação do pedido e o
+    // restante na entrega/instalação. A entrada já nasce recebida
+    // (paid, com paidAt do faturamento); só o saldo fica a receber.
+    const entryDate = new Date();
     const entryTransaction = await Transaction.create({
       ownerId,
       type: 'receivable',
       description: `Entrada 50% venda #${sale.quoteNumber} - ${sale.customerName}`,
       amountCents: paymentSplit.downPaymentCents,
-      dueDate: entryDueDate,
-      status: 'open',
+      dueDate: entryDate,
+      status: 'paid',
+      paidAt: entryDate,
       accountId: incomeAccount?._id.toString(),
       customerId: sale.customerId,
       contactName: sale.customerName,
       paymentMethod,
       notes:
-        'Entrada de 50% lançada no faturamento da venda, com vencimento na data do faturamento.',
+        'Entrada de 50% recebida à vista no faturamento da venda; o restante vence na entrega/instalação.',
     });
     transactionIds.push(entryTransaction.id);
     if (installments.length) {
@@ -1845,7 +1849,7 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
           customerId: sale.customerId,
           contactName: sale.customerName,
           paymentMethod,
-          notes: `Parcela gerada automaticamente pelo faturamento da venda #${sale.quoteNumber}.`,
+          notes: `Restante da venda #${sale.quoteNumber}, a receber na entrega/instalação do serviço.`,
         }))
       );
       transactionIds.push(
