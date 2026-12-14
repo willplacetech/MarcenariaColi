@@ -35,3 +35,18 @@ test('pending billing and cancelled-only sales are never settled', () => {
   );
   assert.equal(summarizeSaleSettlement('billed', []).settled, false);
 });
+
+import {
+  isSaleEntryTransaction,
+  legacyEntryPaidAt,
+} from '../src/sales/settlement.js';
+
+test('identifies legacy sale entry transactions for standardization', () => {
+  assert.equal(isSaleEntryTransaction('Entrada 50% venda #12 - Cliente'), true);
+  assert.equal(isSaleEntryTransaction('Parcela 1/2 venda #12 - Cliente'), false);
+  assert.equal(isSaleEntryTransaction('Entrada avulsa'), false);
+  const billedAt = new Date('2026-12-01T10:00:00.000Z');
+  const dueDate = new Date('2026-12-01T00:00:00.000Z');
+  assert.equal(legacyEntryPaidAt(billedAt, dueDate), billedAt);
+  assert.equal(legacyEntryPaidAt(undefined, dueDate), dueDate);
+});

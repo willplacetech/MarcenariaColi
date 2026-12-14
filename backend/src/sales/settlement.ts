@@ -28,3 +28,16 @@ export function summarizeSaleSettlement(
       receivedCents > 0,
   };
 }
+
+// Padronização retroativa (regra 50% à vista): identifica o lançamento
+// de entrada gerado no faturamento de uma venda.
+export function isSaleEntryTransaction(description: string): boolean {
+  return /^Entrada 50% venda #\d+ - /.test(description);
+}
+
+export function legacyEntryPaidAt(
+  billedAt: Date | undefined,
+  dueDate: Date,
+): Date {
+  return billedAt ?? dueDate;
+}

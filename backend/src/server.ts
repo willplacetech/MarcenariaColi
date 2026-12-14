@@ -49,7 +49,11 @@ import { AccountPlan } from './models/AccountPlan.js';
 import { CostCenter } from './models/CostCenter.js';
 import { requireAuth } from './middleware/auth.js';
 import { resolveOwnerId } from './utils/owner.js';
-import { summarizeSaleSettlement } from './sales/settlement.js';
+import {
+  isSaleEntryTransaction,
+  legacyEntryPaidAt,
+  summarizeSaleSettlement,
+} from './sales/settlement.js';
 
 type TransactionTotalsRow = { _id: 'receivable' | 'payable'; total: number };
 type ProjectionTotalsRow = {
@@ -1874,6 +1878,85 @@ app.post('/api/sales/:id/bill', requireAuth, async (req, res) => {
       .json({ message: 'Não foi possível concluir o faturamento.' });
   }
 });
+// Padronização retroativa autorizada por Wilquer em 14/12/2026: nas
+// vendas faturadas antes da regra nova, a entrada de 50% ficou em
+// aberto. Como a regra da marcenaria é 50% à vista, essas entradas
+// passam a recebidas (paidAt = data do faturamento) e as notas do
+// restante são padronizadas. Idempotente: roda a cada subida e só
+// toca o que ainda estiver fora do padrão, com backup prévio dos
+// lançamentos alterados em migration_backup_20261214_entrada.
+async function standardizeLegacySaleEntries() {
+  const sales = await Sale.find({ status: 'billed' }).lean();
+  let entriesPaid = 0;
+  let notesStandardized = 0;
+  const backup = mongoose.connection.db?.collection(
+    'migration_backup_20261214_entrada'
+  );
+  const backupOnce = async (transaction: Record<string, unknown>) => {
+    if (!backup) return;
+    await backup.updateOne(
+      { _id: transaction._id as never },
+      { $setOnInsert: { ...transaction, backedUpAt: new Date() } },
+      { upsert: true }
+    );
+  };
+
+  for (const sale of sales) {
+    const ids = sale.transactionIds ?? [];
+    let transactions = ids.length
+      ? await Transaction.find({ ownerId: sale.ownerId, _id: { $in: ids } }).lean()
+      : [];
+    if (!transactions.length) {
+      transactions = await Transaction.find({
+        ownerId: sale.ownerId,
+        customerId: sale.customerId,
+        description: new RegExp(`venda #${sale.quoteNumber} - `),
+      }).lean();
+    }
+    for (const transaction of transactions) {
+      if (isSaleEntryTransaction(transaction.description)) {
+        if (transaction.status !== 'open') continue;
+        if (
+          sale.downPaymentCents &&
+          transaction.amountCents !== sale.downPaymentCents
+        ) {
+          console.warn(
+            `Padronização: entrada da venda #${sale.quoteNumber} com valor divergente, ignorada.`
+          );
+          continue;
+        }
+        await backupOnce(transaction as unknown as Record<string, unknown>);
+        await Transaction.updateOne(
+          { _id: transaction._id, status: 'open' },
+          {
+            $set: {
+              status: 'paid',
+              paidAt: legacyEntryPaidAt(sale.billedAt, transaction.dueDate),
+              notes:
+                'Entrada de 50% recebida à vista no faturamento da venda; o restante vence na entrega/instalação.',
+            },
+          }
+        );
+        entriesPaid += 1;
+      } else {
+        const note = `Restante da venda #${sale.quoteNumber}, a receber na entrega/instalação do serviço.`;
+        if (transaction.notes === note) continue;
+        await backupOnce(transaction as unknown as Record<string, unknown>);
+        await Transaction.updateOne(
+          { _id: transaction._id },
+          { $set: { notes: note } }
+        );
+        notesStandardized += 1;
+      }
+    }
+  }
+  if (entriesPaid || notesStandardized) {
+    console.log(
+      `Padronização 50/50: ${entriesPaid} entrada(s) marcada(s) como recebida(s), ${notesStandardized} nota(s) do restante padronizada(s).`
+    );
+  }
+}
+
 async function start() {
   const mongoUri = process.env.MONGODB_URI?.trim();
   if (process.env.NODE_ENV === 'production' && !mongoUri)
@@ -1881,6 +1964,12 @@ async function start() {
   await mongoose.connect(mongoUri ?? 'mongodb://127.0.0.1:27017/marcenaria', {
     dbName: process.env.MONGODB_DB?.trim() || undefined,
   });
+  try {
+    await standardizeLegacySaleEntries();
+  } catch (error) {
+    // Não derruba a API: a padronização tenta de novo na próxima subida.
+    console.error('Padronização 50/50 falhou:', error);
+  }
   app.listen(port, () => console.log(`API disponível na porta ${port}`));
 }
 start().catch((error) => {
