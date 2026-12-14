@@ -161,6 +161,85 @@ async function withSaleSettlement<T extends { status: string; transactionIds?: s
 app.get('/api/health', (_req, res) =>
   res.json({ status: 'ok', service: 'marcenaria-api' })
 );
+
+// TEMPORÁRIO (14/12/2026): verificação da padronização 50/50 sem expor
+// a URI do Mongo. Retorna só contagens e somas, sem nomes nem ids.
+// Protegido por token de uso único (só o hash fica no código).
+// Remover após a conferência.
+const VERIFY_STANDARDIZATION_TOKEN_HASH =
+  '119f9efea8069080978a35169841e50a457137ded869f7f87492dcec7367eccd';
+app.get('/api/verify-standardization-20261214', async (req, res) => {
+  const provided = String(req.headers['x-verify-token'] ?? '');
+  const providedHash = crypto
+    .createHash('sha256')
+    .update(provided)
+    .digest('hex');
+  const ok =
+    providedHash.length === VERIFY_STANDARDIZATION_TOKEN_HASH.length &&
+    crypto.timingSafeEqual(
+      Buffer.from(providedHash),
+      Buffer.from(VERIFY_STANDARDIZATION_TOKEN_HASH)
+    );
+  if (!ok) return res.status(401).json({ message: 'Token inválido.' });
+
+  const sales = await Sale.find({}).lean();
+  const billed = sales.filter((sale) => sale.status === 'billed');
+  const ids = billed.flatMap((sale) => sale.transactionIds ?? []);
+  const transactions = ids.length
+    ? await Transaction.find({ _id: { $in: ids } })
+        .select('description amountCents status')
+        .lean()
+    : [];
+  const entries = transactions.filter((item) =>
+    isSaleEntryTransaction(item.description)
+  );
+  const balances = transactions.filter(
+    (item) => !isSaleEntryTransaction(item.description)
+  );
+  const summarize = (items: typeof transactions) => ({
+    open: items.filter((item) => item.status === 'open').length,
+    openCents: items
+      .filter((item) => item.status === 'open')
+      .reduce((sum, item) => sum + item.amountCents, 0),
+    paid: items.filter((item) => item.status === 'paid').length,
+    paidCents: items
+      .filter((item) => item.status === 'paid')
+      .reduce((sum, item) => sum + item.amountCents, 0),
+    cancelled: items.filter((item) => item.status === 'cancelled').length,
+  });
+  const byId = new Map(transactions.map((item) => [String(item._id), item]));
+  let settledSales = 0;
+  let openBalanceSales = 0;
+  for (const sale of billed) {
+    const summary = summarizeSaleSettlement(
+      sale.status,
+      (sale.transactionIds ?? [])
+        .map((id) => byId.get(String(id)))
+        .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    );
+    if (summary.settled) settledSales += 1;
+    else if (summary.openBalanceCents > 0) openBalanceSales += 1;
+  }
+  const backupCount =
+    (await mongoose.connection.db
+      ?.collection('migration_backup_20261214_entrada')
+      .countDocuments()) ?? 0;
+
+  return res.json({
+    sales: {
+      total: sales.length,
+      billed: billed.length,
+      pendingBilling: sales.filter(
+        (sale) => sale.status === 'pending_billing'
+      ).length,
+      settled: settledSales,
+      openBalance: openBalanceSales,
+    },
+    entries: summarize(entries),
+    balances: summarize(balances),
+    backupCount,
+  });
+});
 app.post('/api/auth/register', async (req, res) => {
   try {
     const { name, email, password } = req.body as Record<string, string>;
